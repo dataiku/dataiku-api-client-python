@@ -10,6 +10,7 @@ from .agentmanagement._utils import dku_quote_fn, _to_timestamp_ms, _format_list
 from .agentmanagement.agent import AgentFilter, Agent, AgentListItem
 from .agentmanagement.risk import EstateRiskExposure, RiskTaxonomySettings
 from .agentmanagement.operations import OperationSearchResult, Operation
+from .agentmanagement.executor import AgentManagementExecutor
 from .agentmanagement.platform import Platform, PlatformListItem
 from .agentmanagement.alerting import AlertConfiguration, AlertConfigurationListItem, MetricAlertConfigurationBuilder, TriggeredAlertSearchResult, Alert
 from .agentmanagement.settings import Settings
@@ -45,8 +46,8 @@ class AgentManagementClient(object):
     """
     Entry point for the Dataiku Agent Management API client.
 
-    Instance administration methods delegate to :class:`dataikuapi.DSSClient` on the same
-    Agent Management instance and return the existing DSS handles. Use :meth:`get_dssclient`
+    Instance administration methods use :class:`dataikuapi.DSSClient` on the same
+    Agent Management instance and return the corresponding DSS handles. Use :meth:`get_dssclient`
     for projects, datasets, recipes, plugins and code environments.
 
     Usage example:
@@ -64,13 +65,14 @@ class AgentManagementClient(object):
                  jwt_bearer_token=None, **kwargs):
         """Initialize a new Agent Management API client.
 
-        Args:
-            host (str): The host URL of the Agent Management instance (e.g., "http://localhost:11200")
-            api_key (str, optional): API key for authentication
-            no_check_certificate (bool, optional): If True, disables SSL certificate verification. Defaults to False.
-            extra_headers (dict, optional): Additional HTTP headers to include in requests.
-            client_certificate (str or tuple, optional): Path to client certificate file or tuple of (cert, key) paths.
-            jwt_bearer_token (str, optional): JWT bearer token for authentication.
+        :param str host: base URL of the Agent Management instance
+        :param str api_key: API key secret; required unless another authentication method is supplied
+        :param str internal_ticket: internal authentication ticket, when running inside the instance
+        :param dict extra_headers: additional HTTP request headers
+        :param bool no_check_certificate: disable SSL certificate verification (default: False)
+        :param client_certificate: path to a client certificate, or a tuple of certificate and key paths
+        :type client_certificate: str or tuple
+        :param str jwt_bearer_token: JWT bearer token, as an alternative to API key authentication
         """
         self.api_key = api_key
         self.internal_ticket = internal_ticket
@@ -100,7 +102,7 @@ class AgentManagementClient(object):
 
     def list_futures(self, as_objects=False, all_users=False):
         """
-        List the currently-running generic long tasks (a.k.a futures).
+        Lists the background tasks currently running on the instance, also called futures.
 
         This does not list all Agent Management operations. Use list_operations() for platform and agent operations.
 
@@ -114,13 +116,72 @@ class AgentManagementClient(object):
 
     def get_future(self, job_id):
         """
-        Get a handle to interact with a specific long task (a.k.a future). This notably allows aborting this future.
+        Returns a handle for a specific long task (a.k.a future). Use it to inspect or cancel the task.
 
         :param str job_id: the identifier of the desired future (which can be returned by :py:meth:`list_futures`)
-        :returns: A handle to interact the future
+        :returns: A handle for the background task
         :rtype: :class:`dataikuapi.dss.future.DSSFuture`
         """
         return self.get_dssclient().get_future(job_id=job_id)
+
+    ########################################################
+    # Executor supervision
+    ########################################################
+
+    def list_executors(self, as_objects=True):
+        """
+        Lists the Agent Management executors and their current state. Requires instance administration rights.
+
+        Use the IDs returned by this method with :meth:`pause_executors` and :meth:`resume_executors`.
+
+        :param boolean as_objects: if True (default), return :class:`dataikuapi.agentmanagement.executor.AgentManagementExecutor` objects; otherwise return dictionaries
+        :rtype: list of :class:`dataikuapi.agentmanagement.executor.AgentManagementExecutor` or list of dict
+        """
+        executors = self._perform_json("GET", "/agent-management/executors")["executors"]
+        return [AgentManagementExecutor(executor) for executor in executors] if as_objects else executors
+
+    def pause_executors(self, executors):
+        """
+        Pauses the selected executors. Requires instance administration rights.
+
+        Pausing prevents further work from starting; work already running may complete.
+        Use :meth:`list_executors` to retrieve executor IDs and inspect their state.
+
+        The result contains ``updatedExecutorIds`` for successful changes and ``errors``,
+        a mapping from failed executor IDs to error messages. Failures do not prevent
+        changes to other selected executors. Repeated IDs are processed once.
+
+        :param iterable executors: non-empty selection of executor ID strings or :class:`dataikuapi.agentmanagement.executor.AgentManagementExecutor` objects
+        :rtype: dict
+        """
+        return self._set_executors_paused(executors, True)
+
+    def resume_executors(self, executors):
+        """
+        Resumes dispatch of work on the selected executors. Requires instance administration rights.
+
+        Returns the per-executor result documented by :meth:`pause_executors`.
+        Use :meth:`list_executors` to inspect the current state after resuming.
+
+        :param iterable executors: non-empty selection of executor ID strings or :class:`dataikuapi.agentmanagement.executor.AgentManagementExecutor` objects
+        :rtype: dict
+        """
+        return self._set_executors_paused(executors, False)
+
+    def _set_executors_paused(self, executors, paused):
+        if isinstance(executors, (str, bytes, AgentManagementExecutor)):
+            raise TypeError("executors must be an iterable of executor IDs or AgentManagementExecutor objects")
+        executor_ids = []
+        for executor in executors:
+            if isinstance(executor, AgentManagementExecutor):
+                executor = executor.id
+            if not isinstance(executor, str):
+                raise TypeError("Each executor must be an ID string or an AgentManagementExecutor object")
+            executor_ids.append(executor)
+        if not executor_ids or any(not executor_id.strip() for executor_id in executor_ids):
+            raise ValueError("Select at least one non-empty executor ID")
+        action = "pause" if paused else "resume"
+        return self._perform_json("POST", "/agent-management/executors/actions/" + action, body={"executorIds": executor_ids})
 
     ########################################################
     # User and group directories
@@ -152,7 +213,7 @@ class AgentManagementClient(object):
 
     def list_users(self, as_objects=False, include_settings=False):
         """
-        List all users setup on the Agent Management instance
+        Lists all users configured on the Agent Management instance
 
         Note: this call requires an API key with admin rights
 
@@ -166,7 +227,7 @@ class AgentManagementClient(object):
 
     def get_user(self, login):
         """
-        Get a handle to interact with a specific user
+        Returns a handle for a specific user
 
         The handle's :meth:`~dataikuapi.dss.admin.DSSUser.get_client_as` method returns
         a :class:`dataikuapi.DSSClient` authenticated as this user on the same AM instance.
@@ -201,7 +262,7 @@ class AgentManagementClient(object):
 
     def create_users(self, users):
         """
-        Create multiple users, and return a list of creation status
+        Creates multiple users and returns the creation status for each user.
 
         Note: this call requires an API key with admin rights
 
@@ -294,7 +355,7 @@ class AgentManagementClient(object):
 
     def delete_users(self, user_logins, allow_self_deletion=False):
         """
-        Bulk deletes multiple users.
+        Deletes several users in one call.
 
         Note: This call requires an API key with admin rights.
 
@@ -314,7 +375,7 @@ class AgentManagementClient(object):
 
     def get_own_user(self):
         """
-        Get a handle to interact with the current user
+        Returns a handle for the current user
 
         :return: A :class:`dataikuapi.dss.admin.DSSOwnUser` user handle
         """
@@ -394,18 +455,18 @@ class AgentManagementClient(object):
 
     def list_groups(self):
         """
-        List all groups setup on the Agent Management instance
+        Lists all groups configured on the Agent Management instance
 
         Note: this call requires an API key with admin rights
 
-        :returns: A list of groups, as an list of dicts
+        :returns: A list of groups, as a list of dictionaries
         :rtype: list of dicts
         """
         return self.get_dssclient().list_groups()
 
     def get_group(self, name):
         """
-        Get a handle to interact with a specific group
+        Returns a handle for a specific group
 
         :param str name: the name of the desired group
         :returns: A :class:`dataikuapi.dss.admin.DSSGroup` group handle
@@ -432,7 +493,7 @@ class AgentManagementClient(object):
 
     def list_connections(self, as_type="dictitems"):
         """
-        List all connections setup on the Agent Management instance.
+        Lists all connections configured on the Agent Management instance.
 
         .. note::
 
@@ -450,18 +511,18 @@ class AgentManagementClient(object):
 
     def list_connections_names(self, connection_type):
         """
-        List all connections names on the Agent Management instance.
+        Lists all connection names on the Agent Management instance.
 
         :param str connection_type: Returns only connections with this type. Use 'all' if you don't want to filter.
 
-        :return: the list of connections names
+        :return: the list of connection names
         :rtype: List[str]
         """
         return self.get_dssclient().list_connections_names(connection_type=connection_type)
 
     def get_connection(self, name):
         """
-        Get a handle to interact with a specific connection
+        Returns a handle for a specific connection
 
         :param str name: the name of the desired connection
         :returns: A :class:`dataikuapi.dss.admin.DSSConnection` connection handle
@@ -515,9 +576,9 @@ class AgentManagementClient(object):
 
     def get_global_api_key_by_id(self, id_):
         """
-        Get a handle to interact with a specific Global API key
+        Returns a handle for a specific Global API key
 
-        :param str id_: the id the API key
+        :param str id_: the ID of the API key
         :returns: A :class:`dataikuapi.dss.admin.DSSGlobalApiKey` API key handle
         """
         return self.get_dssclient().get_global_api_key_by_id(id_=id_)
@@ -540,7 +601,7 @@ class AgentManagementClient(object):
 
         :param str label: the label of the new API key
         :param str description: the description of the new API key
-        :param boolean admin: has the new API key admin rights (True or False)
+        :param boolean admin: whether the new API key has administrator rights (True or False)
 
         :returns: A :class:`dataikuapi.dss.admin.DSSGlobalApiKey` API key handle
         """
@@ -584,7 +645,7 @@ class AgentManagementClient(object):
 
     def get_personal_api_key(self, id):
         """
-        Get a handle to interact with a specific Personal API key.
+        Returns a handle for a specific Personal API key.
 
         :param str id: the id of the desired API key
 
@@ -608,7 +669,7 @@ class AgentManagementClient(object):
     def list_all_personal_api_keys(self, as_type='listitems'):
         """
         List all personal API keys.
-        Only admin can list all the keys.
+        Only administrators can list all the keys.
 
         :param str as_type: How to return the personal API keys. Possible values are "listitems" and "objects"
 
@@ -619,8 +680,8 @@ class AgentManagementClient(object):
 
     def create_personal_api_key_for_user(self, user, label="", description="", as_type='object'):
         """
-        Create a Personal API key associated on behalf of a user.
-        Only admin can create a key for another user.
+        Creates a personal API key for another user.
+        Only administrators can create a key for another user.
 
         :param str label: the label of the new API key
         :param str description: the description of the new API key
@@ -639,20 +700,26 @@ class AgentManagementClient(object):
 
     def list_logs(self):
         """
-        List all available log files on the Agent Management instance
-        This call requires an API key with admin rights
+        List instance log files from the data directory's ``run/`` folder.
 
-        :returns: A list of log file names
+        This call requires instance administrator privileges.
+
+        :returns: a list of dictionaries, each containing ``name``, ``totalSize`` in bytes,
+            and ``lastModified`` as an epoch timestamp in milliseconds
+        :rtype: list
         """
         return self.get_dssclient().list_logs()
 
     def get_log(self, name):
         """
-        Get the contents of a specific log file
-        This call requires an API key with admin rights
+        Get the tail of an instance log file from the data directory's ``run/`` folder.
 
-        :param str name: the name of the desired log file (obtained with :meth:`list_logs`)
-        :returns: The contents of the log file, limited to the last 1,000 lines
+        This call requires instance administrator privileges.
+
+        :param str name: the ``name`` from a descriptor returned by :meth:`list_logs`
+        :returns: a dictionary containing file metadata and a ``tail`` dictionary,
+            whose ``lines`` contain up to the last 1000 lines
+        :rtype: dict
         """
         return self.get_dssclient().get_log(name=name)
 
@@ -671,13 +738,12 @@ class AgentManagementClient(object):
 
     def get_auth_info(self):
         """
-        Returns various information about the user currently authenticated using
-        this instance of the API client.
+        Returns information about the user or API key used by this client.
 
         This method returns a dict that may contain the following keys (may also contain others):
 
         * authIdentifier: login for a user, id for an API key
-        * groups: list of group names (if  context is an user)
+        * groups: list of group names (when authenticated as a user)
 
         :returns: a dict
         :rtype: dict
@@ -725,7 +791,7 @@ class AgentManagementClient(object):
         """
         Get the messaging channel with the corresponding ID
 
-        :param channel_id: ID of channel as specified Notifications & Integrations UI
+        :param channel_id: channel ID shown in the Notifications & Integrations interface
         :return: A messaging channel object, such as :class:`dataikuapi.dss.messaging_channel.DSSMessagingChannel`, or a :class:`dataikuapi.dss.messaging_channel.DSSMailMessagingChannel` for a mail channel
         """
         return self.get_dssclient().get_messaging_channel(channel_id=channel_id)
@@ -778,11 +844,11 @@ class AgentManagementClient(object):
 
         :param str channel_type: type of the channel. Common types are "smtp", "aws-ses-mail", "microsoft-graph-mail", "slack", "msft-teams" and "google-chat". Twilio and shell channels are not supported by Agent Management.
         :param str channel_id: optional ID of the channel, must be unique. If None or empty a random ID will be generated.
-        :param dict channel_configuration: optional specific configuration for the channel depending on the channel type. Every configuration entry is optional but not provided some may lead to a non-functional messaging channel.
+        :param dict channel_configuration: optional specific configuration for the channel depending on the channel type. The required entries depend on the channel type. A channel with missing settings may not work.
 
             - "smtp", "aws-ses-mail", "microsoft-graph-mail":
-                - "useCurrentUserAsSender": True to use the email of the user triggering the action as sender, False otherwise. Has precedence over 'sender' property;
-                - "sender": sender email, use an adhoc provided email if not provided;
+                - "useCurrentUserAsSender": True to use the email of the user triggering the action as sender, False otherwise. Takes priority over 'sender' property;
+                - "sender": sender email, uses an email address supplied when sending if this setting is omitted;
                 - "authorizedDomain": comma-separated list of authorized domains for "To" addresses;
                 - "useSSL": True to use SSL, False otherwise;
                 - "useTLS": True to use TLS, False otherwise;
@@ -907,7 +973,7 @@ class AgentManagementClient(object):
         Example::
 
             conversation = client.new_cobuild_conversation()
-            response = conversation.send_message("List the agents in my estate")
+            response = conversation.send_message("List all agents")
             print(response.message)
 
         Pass ``allow_edit=True`` to ``send_message`` or ``approve_plan`` to allow changes
@@ -930,7 +996,8 @@ class AgentManagementClient(object):
 
     def list_alert_configurations(self, as_type="listitems"):
         """
-        Lists alert configurations owned globally, not configurations from other levels.
+        Lists alert configurations defined in the global settings. Configurations from
+        other levels are not included.
 
         :param str as_type: "listitems"/"listitem" returns list items; "objects"/"object" returns handles of :class:`dataikuapi.agentmanagement.alerting.AlertConfiguration`
         :returns: a list - see ``as_type`` for more information
@@ -942,13 +1009,13 @@ class AgentManagementClient(object):
 
     def new_alert_configuration(self, type="metric", name=None):
         """
-        Initializes a new alert configuration builder owned by this client.
+        Creates a builder for a new alert configuration in the global settings.
 
         Configure the returned builder, then call its ``create()`` method to submit it.
 
         :param str type: ``metric``; agent review configurations can only be created on an agent
         :param str name: optional display name
-        :rtype: MetricAlertConfigurationBuilder
+        :rtype: :class:`dataikuapi.agentmanagement.alerting.MetricAlertConfigurationBuilder`
         """
         if type == "metric":
             return MetricAlertConfigurationBuilder(self, "/agent-management/alert-configurations", name)
@@ -956,7 +1023,7 @@ class AgentManagementClient(object):
 
     def get_alert_configuration(self, configuration_id):
         """
-        Returns a handle to an alert configuration owned globally.
+        Returns a handle to an alert configuration defined at global level.
 
         :param str configuration_id: configuration ID
         :rtype: :class:`dataikuapi.agentmanagement.alerting.AlertConfiguration`
@@ -1047,23 +1114,26 @@ class AgentManagementClient(object):
 
     def evaluate_alerts(self, agent_filter=None, mode="DUE"):
         """
-        Queues alert evaluation through the scheduler for editable agents matching a filter,
-        whether or not periodic evaluation is enabled. Evaluation errors are logged asynchronously.
+        Queues alert evaluation for agents matching the filter.
+        Agents you cannot edit are ignored.
 
-        Agents that the caller cannot edit are ignored.
+        Evaluation runs in the background, even when scheduled evaluation is disabled.
+        The ``DUE`` mode processes pending metric intervals up to the configured catch-up limit.
+
+        The forced modes mark affected alerts as invalid in the history. Replacement alerts
+        have new IDs, even if the values are unchanged. Acknowledgements stay on the original
+        alerts and are not copied to replacements.
+
+        Both forced modes can read older data to check consecutive threshold violations.
+        Missing observations in the requested intervals prevent their correction. Missing
+        older observations also prevent correction if there are too few consecutive threshold
+        violations to determine the severity. Agent review alerts always evaluate the latest
+        eligible review run, regardless of the mode.
 
         :param AgentFilter agent_filter: optional agent selection
-        :param str mode: ``DUE`` processes pending metric buckets within the catch-up limit.
-                         ``FORCE_LATEST`` recomputes the latest completed eligible bucket and
-                         corrects its alerts. ``FORCE_CATCH_UP`` does the same for the last N
-                         buckets, where N is the configured catch-up depth. Both read additional
-                         supporting history when consecutive breaches require it. Affected alerts
-                         remain in history as invalidated. Replacements have new IDs, even when
-                         recomputed values are unchanged, and do not inherit acknowledgements;
-                         these remain on the original alerts. Missing target observations prevent
-                         correction of the requested range. Missing older supporting observations
-                         also prevent correction when too few consecutive breaches remain to establish the observed severity.
-                         Agent-review alerts evaluate the latest eligible review run in every mode.
+        :param str mode: ``DUE`` to evaluate pending intervals; ``FORCE_LATEST`` to evaluate
+            the latest completed eligible interval again; or ``FORCE_CATCH_UP`` to do this
+            for the configured number of recent intervals
         :returns: number of agents included in the queued request
         :rtype: int
         """
@@ -1077,7 +1147,8 @@ class AgentManagementClient(object):
         """
         Lists the metric identifiers supported by readable agents matching the filter.
 
-        Returns the union across selected agents, sorted by identifier. Each dictionary contains
+        Each identifier appears once, even if several selected agents support it.
+        Identifiers are sorted. Each dictionary contains
         ``id``, ``supportsBuckets`` and ``supportsTimeSeries``. The flags indicate compatibility with
         :meth:`get_metric_buckets` and :meth:`get_metric_time_series`; they do not guarantee stored data.
         Configured business KPIs use the ``business-kpi.`` prefix and support both query methods.
@@ -1114,7 +1185,7 @@ class AgentManagementClient(object):
         exhaustive; any requested metric which is not stored as individual values is rejected.
 
         The response is a list of series. Each series has ``infrastructureName``, ``agentId``,
-        ``columns`` and ``rows``. The first column is ``timestamp`` as a UTC-aware datetime; remaining
+        ``columns`` and ``rows``. The first column is ``timestamp`` as a datetime with its timezone set to UTC; remaining
         columns are the qualified metrics. Rows are chronological lists aligned with
         ``columns``. Metrics sharing the same stored timeline are grouped; each business KPI has its
         own series. A selected agent with no value has an empty ``rows`` list.
@@ -1165,9 +1236,9 @@ class AgentManagementClient(object):
         :param list metrics: qualified metric identifiers, for example
             ``["reliability.uptime_test_status", "performance.uptime_test_response_time_ms", "business-kpi.revenue"]``
         :param AgentFilter agent_filter: optional agent selection
-        :param int or datetime from_time: optional inclusive lower bound, as epoch milliseconds or a timezone-aware datetime;
+        :param int or datetime from_time: optional inclusive lower bound, as epoch milliseconds or a datetime with a timezone;
             required when ``latest_only`` is False and forbidden when it is True
-        :param int or datetime to_time: optional exclusive upper bound, as epoch milliseconds or a timezone-aware datetime;
+        :param int or datetime to_time: optional exclusive upper bound, as epoch milliseconds or a datetime with a timezone;
             defaults to the current time when ``from_time`` is set and is forbidden when ``latest_only`` is True
         :param boolean latest_only: return at most the latest row of each logical series
         :rtype: list of dict
@@ -1228,7 +1299,7 @@ class AgentManagementClient(object):
 
         Bucket boundaries always use the global metrics timezone configured in Agent Management.
         Weekly boundaries also use the globally configured first day of the week. ``start`` and
-        ``end`` are nevertheless absolute instants returned as UTC-aware datetimes.
+        ``end`` datetimes use UTC, regardless of the timezone used to define the buckets.
 
         Returns :class:`dataikuapi.agentmanagement.metrics.BucketedMetricsFetchResults`.
         Its ``agents()`` lists represented agents as platform/agent tuples. Use
@@ -1238,7 +1309,7 @@ class AgentManagementClient(object):
         ``raw_agent_data(platform_name, agent_id)`` preserves the original grouped series and metadata.
         ``agent_single_series(platform_name, agent_id, metric_id)`` returns ``(start, end, value)`` tuples.
         ``agent_values_at_time(platform_name, agent_id, time)`` returns metric values in the bucket
-        containing the instant, accepting epoch milliseconds or an aware datetime.
+        containing the requested time. It accepts epoch milliseconds or a datetime with a timezone.
 
         Example::
 
@@ -1251,8 +1322,8 @@ class AgentManagementClient(object):
         :param list metrics: qualified metric identifiers
         :param str bucket: ``HOUR``, ``DAY``, ``WEEK`` or ``MONTH``
         :param AgentFilter agent_filter: optional agent selection
-        :param int or datetime from_time: inclusive lower bound, as epoch milliseconds or a timezone-aware datetime
-        :param int or datetime to_time: optional exclusive upper bound, as epoch milliseconds or a timezone-aware datetime;
+        :param int or datetime from_time: inclusive lower bound, as epoch milliseconds or a datetime with a timezone
+        :param int or datetime to_time: optional exclusive upper bound, as epoch milliseconds or a datetime with a timezone;
             defaults to the current time
         :rtype: dataikuapi.agentmanagement.metrics.BucketedMetricsFetchResults
         """
@@ -1419,7 +1490,8 @@ class AgentManagementClient(object):
 
     def get_dssclient(self):
         """
-        Creates a DSSClient targeting the same Agent Management instance with the same authentication context.
+        Creates a DSSClient connected to the same Agent Management instance, using the
+        same user or API key.
 
         Use this client for projects, datasets, recipes, plugins and code environments.
         Instance administration methods on AgentManagementClient also use this client internally.

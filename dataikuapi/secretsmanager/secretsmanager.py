@@ -68,7 +68,7 @@ class DSSSecretsManager(object):
         })
         return self.get_secret(identifier).get_as_local_secret()
 
-    def create_vault_secret(self, identifier, vault_id, remote_secret_identifier, remote_secret_version=None, permission_items=None, description=None):
+    def create_vault_secret(self, identifier, vault_id, remote_secret_identifier, remote_secret_version=None, permission_items=None, description=None, json_path_expression=None, json_field_key=None):
         """
         Create a new secret definition whose value is resolved from a vault.
 
@@ -78,6 +78,8 @@ class DSSSecretsManager(object):
         :param str remote_secret_version: optional version of the remote secret to pin
         :param list permission_items: optional list of permission item dicts
         :param str description: optional description of the secret
+        :param str json_path_expression: optional JSON path selecting a value from the remote secret; cannot be combined with json_field_key
+        :param str json_field_key: optional top-level JSON field name selecting a value from the remote secret; cannot be combined with json_path_expression
         :returns: typed handle to the created vault secret
         :rtype: DSSVaultSecret
         """
@@ -90,6 +92,8 @@ class DSSSecretsManager(object):
             "vaultId": vault_id,
             "remoteSecretRef": remote_secret_identifier,
             "remoteSecretVersion": remote_secret_version,
+            "jsonPathExpression": json_path_expression,
+            "jsonFieldKey": json_field_key,
         })
         return self.get_secret(identifier).get_as_vault_secret()
 
@@ -146,6 +150,8 @@ class DSSSecret(object):
             "vaultId": metadata.get("vaultId"),
             "remoteSecretRef": metadata.get("remoteSecretRef"),
             "remoteSecretVersion": metadata.get("remoteSecretVersion"),
+            "jsonPathExpression": metadata.get("jsonPathExpression"),
+            "jsonFieldKey": metadata.get("jsonFieldKey"),
         }
 
     @property
@@ -212,6 +218,13 @@ class DSSSecret(object):
         """
         Persist updates made to this secret handle and refresh it from DSS.
 
+        Changing a vault-backed secret's vault, remote secret identifier or
+        version, or JSON extraction settings requires Edit permission on the
+        DSS secret, the Create secrets global permission, and Freely use
+        permission on the selected vault. Updating the description requires
+        Edit permission. Changing permissions requires Admin permission on the
+        DSS secret.
+
         :param bool confirm_losing_admin_access: allow this update to remove
             the caller's ability to administer the secret. Defaults to ``False``.
         :returns: self
@@ -247,12 +260,18 @@ class DSSSecret(object):
 
     @property
     def can_write(self):
-        """Return whether the current caller can rotate this secret value."""
+        """
+        Return whether the current caller has Edit permission on this secret.
+
+        This covers updating the description, a local secret value or a
+        vault-backed secret's binding. See :meth:`save` for the additional
+        permissions required when changing a vault binding.
+        """
         return self._get_capabilities().can_write
 
     @property
     def can_admin(self):
-        """Return whether the current caller can administer this secret metadata and ACLs."""
+        """Return whether the current caller has Admin permission on this secret."""
         return self._get_capabilities().can_admin
 
     def delete(self):
@@ -460,6 +479,24 @@ class DSSVaultSecret(DSSSecret):
     @remote_secret_version.setter
     def remote_secret_version(self, value):
         self._get_metadata()["remoteSecretVersion"] = value
+
+    @property
+    def json_path_expression(self):
+        """The optional JSON path selecting a value from the remote secret."""
+        return self._get_metadata_value("jsonPathExpression")
+
+    @json_path_expression.setter
+    def json_path_expression(self, value):
+        self._get_metadata()["jsonPathExpression"] = value or ""
+
+    @property
+    def json_field_key(self):
+        """The optional top-level JSON field name selecting a value from the remote secret."""
+        return self._get_metadata_value("jsonFieldKey")
+
+    @json_field_key.setter
+    def json_field_key(self, value):
+        self._get_metadata()["jsonFieldKey"] = value or ""
 
     def __repr__(self):
         return "<DSSVaultSecret identifier=%s>" % self.identifier

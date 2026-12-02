@@ -4,9 +4,21 @@ from ._utils import dku_quote_fn, _format_list
 
 class OperationSearchResult(object):
     """
-    A bounded operation search result.
+    Operation search results, up to the requested limit.
 
-    Use :attr:`has_more` to determine whether more operations matched and narrower filters are needed.
+    .. attribute:: operations
+
+        Matching operations, as listing entries or handles according to ``as_type``.
+
+        :type: list of :class:`OperationListItem` or list of :class:`Operation`
+
+    .. attribute:: has_more
+
+        Whether additional operations matched; use more specific filters to retrieve them.
+
+        :type: bool
+
+    If :attr:`has_more` is True, use more specific filters to retrieve other matching operations.
     Do not create this directly; use :meth:`dataikuapi.AgentManagementClient.list_operations`, :meth:`dataikuapi.agentmanagement.platform.Platform.list_operations`
     or :meth:`dataikuapi.agentmanagement.agent.Agent.list_operations`.
     """
@@ -36,29 +48,45 @@ class Operation(object):
     def __repr__(self):
         return "<Operation platform_id=%r agent_id=%r id=%r>" % (self.platform_id, self.agent_id, self.operation_id)
 
-    def get_status(self):
+    def get_status(self, include_logs=False):
         """
-        Returns status information about this operation.
+        Returns status information and, when requested, available logs for this operation.
 
+        Log lines are available through :attr:`OperationStatus.logs`. They are omitted
+        when the caller cannot read them, no log is available, or ``include_logs=False``.
+
+        :param boolean include_logs: whether to retrieve operation logs (default: False)
         :rtype: :class:`dataikuapi.agentmanagement.operations.OperationStatus`
         """
-        status = self.client._perform_json("GET", self._path())
+        status = self.client._perform_json("GET", self._path(), params={"includeLogs": include_logs})
         return OperationStatus(self.client, self.platform_id, self.operation_id, status)
 
     def get_result(self):
         """
-        Returns the completed operation result, or None for operations without a result.
+        Returns the operation result and available logs.
+
+        The returned dictionary includes a ``logs`` entry with the log lines. This entry
+        is None if the caller cannot read the logs or no log is available. If the operation has no result data, the dictionary contains only
+        ``logs``. If neither result data nor logs are available, this returns None.
 
         :rtype: dict or None
         """
-        return self.client._perform_json("GET", self._path("result")).get("result")
+        response = self.client._perform_json("GET", self._path("result"))
+        result = response.get("result")
+        logs = response.get("logs")
+        if result is not None or logs is not None:
+            result = dict(result or {})
+            result["logs"] = logs
+        return result
 
     def wait_for_completion(self, no_fail=False):
         """
-        Waits for this operation to reach a terminal state.
+        Waits until this operation finishes, fails, or is aborted.
+
+        Polling omits logs. Use :meth:`get_status` with ``include_logs=True`` to retrieve them.
 
         :param boolean no_fail: if False, raises an exception when the operation fails or is aborted
-        :returns: the terminal operation status
+        :returns: the final operation status
         :rtype: :class:`dataikuapi.agentmanagement.operations.OperationStatus`
         """
         successful_statuses = ["FINISHED", "FINISHED_WITH_WARNINGS"]
@@ -82,7 +110,7 @@ class Operation(object):
         """
         Waits for this operation to complete successfully and returns its result.
 
-        :returns: the completed operation result, or None for operations without a result
+        :returns: the completed operation result and available logs, as returned by :meth:`get_result`
         :rtype: dict or None
         """
         self.wait_for_completion()
@@ -119,6 +147,19 @@ class OperationStatus(object):
         self.operation_id = operation_id
         self.status = status
 
+    @property
+    def logs(self):
+        """
+        The operation's log lines, or None if unavailable, not readable, or not requested.
+
+        The server reads these logs from the operation's files, including retained
+        rotated files. They remain available after a server restart and are deleted
+        when the operation is removed from the history.
+
+        :rtype: list of str or None
+        """
+        return self.status.get("logs")
+
     def get_raw(self):
         """
         Returns the raw status of this operation.
@@ -129,7 +170,9 @@ class OperationStatus(object):
 
 
 class OperationListItem(dict):
-    """A Operation listing entry with local accessors and conversion to a resource handle."""
+    """
+    Basic information about an operation, with a method to retrieve its Operation handle.
+    """
 
     def __init__(self, client, data):
         super(OperationListItem, self).__init__(data)

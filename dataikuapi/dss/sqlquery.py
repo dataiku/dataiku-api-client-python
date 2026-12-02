@@ -72,10 +72,12 @@ class DSSSQLQuery(object):
         """
         return self.streaming_session['schema']
 
-    def iter_rows(self):
+    def iter_rows(self, nullable_booleans=False):
         """
         Get an iterator on the query's results.
         
+        :param nullable_booleans: when True, empty values become None; when False, empty values are treated as False. Defaults to False
+        :type nullable_booleans: boolean, optional
         :return: an iterator over the rows, each row being a tuple of values. The order of values
                  in the tuples is the same as the order of columns in the schema returned by :meth:`~get_schema()`.
                  The values are cast to python types according to the types in :meth:`~get_schema()`
@@ -87,7 +89,7 @@ class DSSSQLQuery(object):
                     "format" : "tsv-excel-noheader"
                 })
 
-        return DataikuStreamedHttpUTF8CSVReader(self.get_schema(), csv_stream).iter_rows()
+        return DataikuStreamedHttpUTF8CSVReader(self.get_schema(), csv_stream).iter_rows(nullable_booleans=nullable_booleans)
 
     def verify(self):
         """

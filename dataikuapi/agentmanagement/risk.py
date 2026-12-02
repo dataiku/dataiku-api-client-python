@@ -121,6 +121,9 @@ class RiskAssessment(object):
         Uses ``fetchedRevision`` from :attr:`raw` to detect concurrent changes.
         Remove it or set it to ``None`` to save without a revision check.
 
+        The server assigns new IDs to new evidence entries. After saving, read their IDs
+        from :attr:`raw` before downloading a document.
+
         :param dict documents: optional mapping of evidence identifiers to file-like objects or ``(filename, file_object)`` tuples
         :returns: this assessment with its saved data
         :rtype: :class:`dataikuapi.agentmanagement.risk.RiskAssessment`

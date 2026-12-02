@@ -39,7 +39,7 @@ class GovernAdminRolesPermissionsHandler(object):
 
     def list_role_assignments(self):
         """
-        List the blueprint role assignments
+        List blueprint role assignments.
 
         :return: A list of role assignments for each blueprint
         :rtype: list of :class:`~dataikuapi.govern.admin_roles_permissions_handler.GovernAdminBlueprintRoleAssignmentsListItem`
@@ -49,7 +49,7 @@ class GovernAdminRolesPermissionsHandler(object):
 
     def get_role_assignments(self, blueprint_id):
         """
-        Get the role assignments for a specific blueprint. Returns a handle to interact with it.
+        Return a handle to a Blueprint's role assignments.
 
         :param str blueprint_id: id of the blueprint
         :return: A object representing the role assignments for this blueprint
@@ -57,30 +57,9 @@ class GovernAdminRolesPermissionsHandler(object):
         """
         return GovernAdminBlueprintRoleAssignments(self.client, blueprint_id)
 
-    def create_role_assignments(self, role_assignments):
-        """
-        Create a role assignments on the Govern instance and returns the handle to interact with it.
-
-        :param dict role_assignment: Blueprint permission as a dict
-        :return: The newly created role assignment.
-        :rtype: :class:`~dataikuapi.govern.admin_roles_permissions_handler.GovernAdminBlueprintRoleAssignments`
-        """
-        result = self.client._perform_json("POST", "/admin/blueprint-role-assignments", body=role_assignments)
-        return GovernAdminBlueprintRoleAssignments(self.client, result["blueprintId"])
-
-    def get_default_permissions_definition(self):
-        """
-        Get the default permissions definition.
-
-        :return: A permissions object
-        :rtype: :class:`~dataikuapi.govern.admin_roles_permissions_handler.GovernAdminDefaultPermissionsDefinition`
-        """
-        definition = self.client._perform_json("GET", "/admin/blueprint-permissions/default")
-        return GovernAdminDefaultPermissionsDefinition(self.client, definition)
-
     def list_blueprint_permissions(self):
         """
-        List blueprint permissions
+        List blueprint permissions.
 
         :return: A list of blueprint permissions
         :rtype: list of :class:`~dataikuapi.govern.admin_roles_permissions_handler.GovernAdminBlueprintPermissionsListItem`
@@ -90,7 +69,7 @@ class GovernAdminRolesPermissionsHandler(object):
 
     def get_blueprint_permissions(self, blueprint_id):
         """
-        Get the permissions for a specific blueprint. Returns a handle to interact with the permissions
+        Return a handle to a blueprint's permissions.
 
         :param str blueprint_id: id of the blueprint for which you need the permissions
         :return: A permissions object for the specific blueprint
@@ -98,17 +77,6 @@ class GovernAdminRolesPermissionsHandler(object):
         """
 
         return GovernAdminBlueprintPermissions(self.client, blueprint_id)
-
-    def create_blueprint_permissions(self, blueprint_permission):
-        """
-        Create blueprint permissions and returns the handle to interact with it.
-
-        :param dict blueprint_permission: Blueprint permission as a dict
-        :return: the newly created permissions object
-        :rtype: :class:`~dataikuapi.govern.admin_roles_permissions_handler.GovernAdminBlueprintPermissions`
-        """
-        result = self.client._perform_json("POST", "/admin/blueprint-permissions", body=blueprint_permission)
-        return GovernAdminBlueprintPermissions(self.client, result["blueprintId"])
 
 
 class GovernAdminRoleListItem(object):
@@ -247,14 +215,6 @@ class GovernAdminBlueprintRoleAssignments(object):
         definition = self.client._perform_json("GET", "/admin/blueprint-role-assignments/%s" % self.blueprint_id)
         return GovernAdminBlueprintRoleAssignmentsDefinition(self.client, self.blueprint_id, definition)
 
-    def delete(self):
-        """
-        Delete the role assignments for a specific blueprint.
-
-        :return: None
-        """
-        self.client._perform_empty("DELETE", "/admin/blueprint-role-assignments/%s" % self.blueprint_id)
-
 
 class GovernAdminBlueprintRoleAssignmentsDefinition(object):
     """
@@ -278,7 +238,7 @@ class GovernAdminBlueprintRoleAssignmentsDefinition(object):
 
     def save(self):
         """
-        Save this role assignments.
+        Update the existing role assignments record for this blueprint with this definition.
 
         :return: None
         """
@@ -334,14 +294,6 @@ class GovernAdminBlueprintPermissions(object):
         definition = self.client._perform_json("GET", "/admin/blueprint-permissions/%s" % self.blueprint_id)
         return GovernAdminBlueprintPermissionsDefinition(self.client, self.blueprint_id, definition)
 
-    def delete(self):
-        """
-        Delete the permissions for this blueprint and use default permissions instead.
-
-        :return: None
-        """
-        self.client._perform_empty("DELETE", "/admin/blueprint-permissions/%s" % self.blueprint_id)
-
 
 class GovernAdminBlueprintPermissionsDefinition(object):
     """
@@ -365,36 +317,10 @@ class GovernAdminBlueprintPermissionsDefinition(object):
 
     def save(self):
         """
-        Save this permission back to the blueprint permission definition.
+        Update the existing permissions record for this blueprint with this definition.
 
         :return: None
         """
         self.definition = self.client._perform_json("PUT", "/admin/blueprint-permissions/%s" % self.blueprint_id, body=self.definition)
 
 
-class GovernAdminDefaultPermissionsDefinition(object):
-    """
-    The default permissions of the instance
-    Do not create this directly, use :meth:`~dataikuapi.govern.admin_roles_permissions_handler.GovernAdminRolesPermissionsHandler.get_default_permissions_definition`
-    """
-
-    def __init__(self, client, definition):
-        self.client = client
-        self.definition = definition
-
-    def get_raw(self):
-        """
-        Get the raw content of the default permissions. This returns a reference to the raw permissions,
-        not a copy, so changes made to the returned object will be reflected when saving.
-
-        :rtype: dict
-        """
-        return self.definition
-
-    def save(self):
-        """
-        Save the default permissions
-
-        :return: None
-        """
-        self.definition = self.client._perform_json("PUT", "/admin/blueprint-permissions/default", body=self.definition)

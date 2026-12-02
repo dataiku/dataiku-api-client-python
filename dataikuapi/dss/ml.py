@@ -1986,6 +1986,15 @@ class ETSSettings(PredictionAlgorithmSettings):
         self.seed = self._register_single_value_hyperparameter("seed", accepted_types=[int])
 
 
+class ChronosSettings(PredictionAlgorithmSettings):
+    def __init__(self, raw_settings, hyperparameter_search_params):
+        super(ChronosSettings, self).__init__(raw_settings, hyperparameter_search_params)
+        self.model_id = self._register_categorical_hyperparameter("model_id")
+        self.context_length = self._register_numerical_hyperparameter("context_length")
+        self.use_default_context_length = self._register_single_value_hyperparameter("use_default_context_length", accepted_types=[bool])
+        self.batch_size = self._register_single_value_hyperparameter("batch_size", accepted_types=[int])
+
+
 class NHITSSettings(PredictionAlgorithmSettings):
     def __init__(self, raw_settings, hyperparameter_search_params):
         super(NHITSSettings, self).__init__(raw_settings, hyperparameter_search_params)
@@ -2564,6 +2573,7 @@ class DSSTimeseriesForecastingMLTaskSettings(AbstractTabularPredictionMLTaskSett
     _algorithm_remap = {
         "ARIMA": PredictionAlgorithmMeta("arima_timeseries", ArimaSettings),
         "CROSTON": PredictionAlgorithmMeta("croston_timeseries", CrostonSettings),
+        "CHRONOS": PredictionAlgorithmMeta("chronos_timeseries", ChronosSettings),
         "ETS": PredictionAlgorithmMeta("ets_timeseries", ETSSettings),
         "NHITS": PredictionAlgorithmMeta("nhits_timeseries", NHITSSettings),
         "TFT": PredictionAlgorithmMeta("tft_timeseries", TFTSettings),

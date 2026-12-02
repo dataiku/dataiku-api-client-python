@@ -1,5 +1,6 @@
 import copy
 
+from ..dss.future import DSSFuture
 from ._utils import dku_quote_fn, _format_list
 from .agent import AgentFilter, Agent, AgentListItem
 from .operations import Operation
@@ -32,6 +33,27 @@ class Platform(object):
         status = self.client._perform_json("GET", self._path())
         return PlatformStatus(self.client, self.platform_id, status)
 
+    def start_diagnostic(self, include_logs=True):
+        """
+        Starts generating a diagnostic of this platform. Requires platform administrator permissions.
+
+        :param bool include_logs: include technical logs and the latest operations (default: True)
+        :returns: a future whose result is the diagnostic ID, for :meth:`download_diagnostic`
+        :rtype: :class:`dataikuapi.dss.future.DSSFuture`
+        """
+        response = self.client._perform_json("POST", self._path("diagnostics"), body={"includeLogs": include_logs})
+        return DSSFuture.from_resp(self.client, response)
+
+    def download_diagnostic(self, diagnostic_id):
+        """
+        Downloads a generated diagnostic archive. Current platform permissions are checked again.
+
+        :param str diagnostic_id: ID returned by :meth:`start_diagnostic`'s future
+        :returns: a streamed ZIP response; close it after consuming ``iter_content``
+        :rtype: :class:`requests.Response`
+        """
+        return self.client._perform_raw("GET", self._path("diagnostics/%s/archive" % dku_quote_fn(diagnostic_id, safe="")))
+
     def get_settings(self):
         """
         Returns the settings of this platform.
@@ -43,7 +65,8 @@ class Platform(object):
 
     def list_alert_configurations(self, as_type="listitems"):
         """
-        Lists alert configurations owned on this platform, not configurations from other levels.
+        Lists alert configurations defined on this platform. Configurations inherited
+        from other levels are not included.
 
         :param str as_type: "listitems"/"listitem" returns list items; "objects"/"object" returns handles of :class:`dataikuapi.agentmanagement.alerting.AlertConfiguration`
         :returns: a list - see ``as_type`` for more information
@@ -55,13 +78,13 @@ class Platform(object):
 
     def new_alert_configuration(self, type="metric", name=None):
         """
-        Initializes a new alert configuration builder owned by this platform.
+        Creates a builder for a new alert configuration on this platform.
 
         Configure the returned builder, then call its ``create()`` method to submit it.
 
         :param str type: ``metric``; agent review configurations can only be created on an agent
         :param str name: optional display name
-        :rtype: MetricAlertConfigurationBuilder
+        :rtype: :class:`dataikuapi.agentmanagement.alerting.MetricAlertConfigurationBuilder`
         """
         if type == "metric":
             return MetricAlertConfigurationBuilder(self.client, self._path("alert-configurations"), name)
@@ -69,7 +92,7 @@ class Platform(object):
 
     def get_alert_configuration(self, configuration_id):
         """
-        Returns a handle to an alert configuration owned on this platform.
+        Returns a handle to an alert configuration defined on this platform.
 
         :param str configuration_id: configuration ID
         :rtype: :class:`dataikuapi.agentmanagement.alerting.AlertConfiguration`
@@ -112,8 +135,9 @@ class Platform(object):
 
         :param AgentFilter agent_filter: agents to disable
         :param bool allow_destructive: accept irreversible disable operations, including permanent deletion of
-            remote resources (default: False). Without this consent, the server rejects the entire selection
-            if any affected agent requires a destructive operation.
+            remote resources (default: False). If False, the server rejects the entire selection
+            if disabling any selected agent would make a change that cannot be undone.
+
         This method returns before the operation completes. Call ``wait_for_result()`` on the returned operation to wait.
 
         :returns: the Agent Management operation tracking the activation change
@@ -133,6 +157,7 @@ class Platform(object):
         in the filter. The server validates the complete selection before starting the operation.
 
         :param AgentFilter agent_filter: agents to enable
+
         This method returns before the operation completes. Call ``wait_for_result()`` on the returned operation to wait.
 
         :returns: the Agent Management operation tracking the activation change
@@ -143,18 +168,18 @@ class Platform(object):
         response = self.client._perform_json("POST", self._path("agents/actions/enable"), body=agent_filter._as_dict())
         return Operation(self.client, self.platform_id, response["operation"]["id"], response["operation"]["agentId"])
 
-    def setup_monitoring(self, agents, run_first_fetch=True, include_in_uptime_tests=True, **kwargs):
+    def setup_monitoring(self, agents, run_first_fetch=True, include_in_uptime_tests=False, **kwargs):
         """
-        Enables monitoring for one or several agents on this platform in one pass.
+        Enables monitoring for one or several agents on this platform in one call.
 
-        Provisions monitoring resources and enables supported monitoring capabilities.
+        Creates monitoring resources and enables supported monitoring capabilities.
         Administration rights are required on each agent.
 
         :param iterable agents: agent IDs (strings), :class:`dataikuapi.agentmanagement.agent.AgentListItem` entries,
             or :class:`dataikuapi.agentmanagement.agent.Agent` handles
         :param boolean run_first_fetch: whether to launch the initial data fetch (default: True)
-        :param boolean include_in_uptime_tests: whether to include agents in supported uptime tests (default: True)
-        :param str project_key: optional project in which to provision monitoring resources
+        :param boolean include_in_uptime_tests: whether to include agents in supported uptime tests (default: False)
+        :param str project_key: optional project in which to create monitoring resources
         :param str connection_name: optional connection for managed monitoring datasets
         :param str partitioning: optional time partitioning, ``NONE`` or ``DAY``
         :returns: setup results containing ``configuredAgentIds`` and ``warnings``; check warnings for agents that could not be configured
@@ -189,10 +214,11 @@ class Platform(object):
 
     def get_available_metric_ids(self, agent_filter=None):
         """
-        Lists the union of metric identifiers supported by readable agents in this platform.
+        Lists all metric identifiers supported by agents you can read on this platform.
+        Each identifier appears once.
 
         Returns the dictionaries documented by :meth:`dataikuapi.AgentManagementClient.get_available_metric_ids`.
-        The platform scope is added to a copy of the optional filter.
+        The method adds this platform to a copy of the supplied filter.
 
         :param AgentFilter agent_filter: optional additional agent filter
         :rtype: list of dict
@@ -208,15 +234,15 @@ class Platform(object):
         Returns stored time-series values for agents on this platform.
 
         ``metrics`` uses the qualified identifiers and the response uses the compact tabular format
-        documented by :meth:`dataikuapi.AgentManagementClient.get_metric_time_series`. The platform scope is added to the
-        optional ``agent_filter`` and the same global REST endpoint is used.
+        documented by :meth:`dataikuapi.AgentManagementClient.get_metric_time_series`. The method adds this platform to the
+        optional ``agent_filter`` and calls the instance API.
         Set ``latest_only=True`` and omit both timestamps to get the latest available values.
 
         :param list metrics: qualified metric identifiers
         :param AgentFilter agent_filter: optional additional agent selection
-        :param int or datetime from_time: inclusive lower bound, as epoch milliseconds or a timezone-aware datetime;
+        :param int or datetime from_time: inclusive lower bound, as epoch milliseconds or a datetime with a timezone;
             required unless ``latest_only=True``
-        :param int or datetime to_time: optional exclusive upper bound, as epoch milliseconds or a timezone-aware datetime
+        :param int or datetime to_time: optional exclusive upper bound, as epoch milliseconds or a datetime with a timezone
         :param boolean latest_only: return at most the latest row of each logical series
         :rtype: list of dict
         """
@@ -233,14 +259,14 @@ class Platform(object):
         Returns bucketed metrics for agents on this platform.
 
         ``metrics`` uses the qualified identifiers, bucket compatibility rules and compact tabular
-        response documented by :meth:`dataikuapi.AgentManagementClient.get_metric_buckets`. The platform scope is added to
-        the optional ``agent_filter`` and the same global REST endpoint is used.
+        response documented by :meth:`dataikuapi.AgentManagementClient.get_metric_buckets`. The method adds this platform to
+        the optional ``agent_filter`` and calls the instance API.
 
         :param list metrics: qualified metric identifiers
         :param str bucket: ``HOUR``, ``DAY``, ``WEEK`` or ``MONTH``
         :param AgentFilter agent_filter: optional additional agent selection
-        :param int or datetime from_time: required inclusive lower bound, as epoch milliseconds or a timezone-aware datetime
-        :param int or datetime to_time: optional exclusive upper bound, as epoch milliseconds or a timezone-aware datetime
+        :param int or datetime from_time: required inclusive lower bound, as epoch milliseconds or a datetime with a timezone
+        :param int or datetime to_time: optional exclusive upper bound, as epoch milliseconds or a datetime with a timezone
         :rtype: dataikuapi.agentmanagement.metrics.BucketedMetricsFetchResults
         """
         if agent_filter is not None and not isinstance(agent_filter, AgentFilter):
@@ -289,7 +315,7 @@ class Platform(object):
 
     def start_scan(self):
         """
-        Starts an platform scan.
+        Starts a platform scan.
 
         Usage example:
 
@@ -309,25 +335,37 @@ class Platform(object):
 
     def start_run_uptime_tests(self, agent_ids=None):
         """
-        Starts uptime tests for this platform.
+        Starts uptime tests for multiple agents on this platform.
+
+        For a single agent, use :meth:`dataikuapi.agentmanagement.agent.Agent.start_run_uptime_test`.
 
         Usage example:
 
         .. code-block:: python
 
             platform = client.get_platform("my-platform")
-            operation = platform.start_run_uptime_tests(["my-agent"])
-            uptime_test_results = operation.wait_for_result()
+            operations = platform.start_run_uptime_tests(["first-agent", "second-agent"])
+            uptime_test_results = [operation.wait_for_result() for operation in operations]
 
         :param list agent_ids: agents to test, or None to test all eligible agents
-        This method returns before the operation completes. Call ``wait_for_result()`` on the returned operation to wait.
 
-        :returns: the Agent Management operation tracking the uptime tests
-        :rtype: :class:`dataikuapi.agentmanagement.operations.Operation`
+        Agents for which the caller lacks write access, or without an uptime test
+        question configured on the platform or agent, are skipped. The returned
+        list only contains operations for eligible agents and is empty if every
+        agent is skipped.
+
+        This method returns before the operation completes. Call ``wait_for_result()`` on each returned operation to wait.
+
+        Returned handles use agent operation endpoints: reading requires agent read
+        access and cancellation requires agent write access.
+
+        :returns: the Agent Management operations, one per agent
+        :rtype: list of :class:`dataikuapi.agentmanagement.operations.Operation`
         """
         body = None if agent_ids is None else {"agentIds": agent_ids}
         response = self.client._perform_json("POST", self._path("actions/run-uptime-tests"), body=body)
-        return Operation(self.client, self.platform_id, response["operation"]["id"])
+        return [Operation(self.client, self.platform_id, launch["operation"]["id"], launch["operation"].get("agentId"))
+                for launch in response["operations"]]
 
     def list_operations(self, as_type="listitems", current_only=False, operation_types=None, statuses=None, triggers=None,
                         from_timestamp=None, to_timestamp=None, limit=None):
@@ -358,7 +396,7 @@ class Platform(object):
 
     def get_operation(self, operation_id):
         """
-        Returns a handle to an platform operation.
+        Returns a handle to a platform operation.
 
         :param str operation_id: identifier of the operation
         :rtype: :class:`dataikuapi.agentmanagement.operations.Operation`
@@ -408,7 +446,7 @@ class PlatformSettings(object):
         """
         The raw settings of this platform.
 
-        An platform administrator can change ``raw["defaultAgentOwner"]``
+        A platform administrator can change ``raw["defaultAgentOwner"]``
         to ``{"user": "login"}``, ``{"group": "name"}``, or ``None``, then call :meth:`save`.
         Changing this default does not reassign existing agents.
 
@@ -432,7 +470,9 @@ class PlatformSettings(object):
 
 
 class PlatformListItem(dict):
-    """A Platform listing entry with local accessors and conversion to a resource handle."""
+    """
+    Basic information about a platform, with a method to retrieve its Platform handle.
+    """
 
     def __init__(self, client, data):
         super(PlatformListItem, self).__init__(data)

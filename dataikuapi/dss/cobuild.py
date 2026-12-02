@@ -442,6 +442,15 @@ class CobuildUserMessage(CobuildMessage):
         return "user"
 
     @property
+    def conversation_file_ids(self):
+        """
+        Identifiers of the conversation files sent with this message.
+
+        :rtype: list[str]
+        """
+        return list(self._raw.get("conversation_file_ids") or [])
+
+    @property
     def type(self):
         """
         Type of the message: ``"request"``, ``"delete_confirmation_response"``, or
@@ -522,6 +531,16 @@ class DSSCobuildConversation(object):
         conv.send_message("Now filter the Orders dataset to keep only orders with an amount > 1000")
         print(conv.messages[-1].message)
 
+    To attach an image, upload it to this conversation before sending the message::
+
+        with open("screenshot.png", "rb") as image:
+            conversation_file_id = conv.upload_file(image, "screenshot.png")
+        response = conv.send_message(
+            "Explain this screenshot",
+            conversation_file_ids=[conversation_file_id]
+        )
+        print(response.message)
+
     When the assistant needs to delete objects, it first asks for confirmation::
 
         response = conv.send_message("Delete the Orders dataset")
@@ -589,7 +608,78 @@ class DSSCobuildConversation(object):
         """
         return list(self._messages)
 
-    def send_message(self, message, selected_objects=None, allow_edit_project=False, conversation_mode=CobuildConversationMode.BUILD, intelligence_level=None, allow_edit_managed_folder_contents=None):
+    def list_skills(self):
+        """List skills available to the current user in this project.
+
+        Each dictionary contains the following string fields:
+
+        * ``name``: project-qualified skill identifier, such as ``MYPROJECT.my-skill``.
+          Pass this value in the ``skills`` argument of :meth:`send_message`.
+        * ``displayName``: human-readable skill name, for display purposes.
+        * ``displayDescription``: description of the skill's purpose, for display purposes.
+
+        Results are sorted by ``displayName``, ignoring case.
+
+        For example, to use the first available skill::
+
+            skills = conversation.list_skills()
+            if skills:
+                conversation.send_message("Help me with this task", skills=[skills[0]["name"]])
+
+        :returns: skill metadata, or an empty list if no skills are available
+        :rtype: list[dict[str, str]]
+        """
+        return self.client._perform_json("GET", "/projects/%s/cobuild/skills" % self.project_key)
+
+    def upload_file(self, fp, filename):
+        """
+        Upload an image file to this conversation.
+
+        Pass the returned identifier to :meth:`send_message` through
+        ``conversation_file_ids`` to attach the image to a message.
+
+        JPEG and PNG images are supported, up to 32 MiB, with a maximum width
+        and height of 2048 pixels each. Resize larger images before uploading.
+        The image is uploaded as provided, without resizing or format conversion.
+        The caller is responsible for closing the input file.
+
+        :param file fp: A binary file-like object containing the image
+        :param str filename: The file name
+
+        :returns: the conversation file identifier
+        :rtype: str
+        """
+        raw = self.client._perform_json(
+            "POST",
+            "/projects/%s/cobuild/conversations/%s/upload" % (self.project_key, self.conversation_id),
+            params={"filename": filename},
+            files={"file": (filename, fp)},
+        )
+        return raw["conversationFileId"]
+
+    def delete_file(self, conversation_file_id):
+        """
+        Delete a conversation file from this conversation.
+
+        :param str conversation_file_id: The identifier returned by :meth:`upload_file`
+        """
+        self.client._perform_empty(
+            "POST",
+            "/projects/%s/cobuild/conversations/%s/delete" % (self.project_key, self.conversation_id),
+            params={"conversationFileId": conversation_file_id},
+        )
+
+    def send_message(
+        self,
+        message,
+        selected_objects=None,
+        allow_edit_project=False,
+        conversation_mode=CobuildConversationMode.BUILD,
+        intelligence_level=None,
+        allow_edit_managed_folder_contents=None,
+        skills=None,
+        conversation_file_ids=None,
+    ):
         """
         Send a message to the assistant and wait for its response.
 
@@ -610,6 +700,12 @@ class DSSCobuildConversation(object):
             before switching back to plan mode.
         :param str intelligence_level: optional intelligence level: ``"LIGHT"``, ``"MEDIUM"``,
             ``"HIGH"``, or ``"VERY_HIGH"``. ``None`` defaults to ``"MEDIUM"``.
+        :param list[str] skills: optional names of skills to load for this message, as returned by
+            :meth:`list_skills`. A skill that is unknown or unavailable in this project makes the call fail.
+            In the conversation as stored by DSS, the skills appear as references at the start of the message.
+        :param list[str] conversation_file_ids: identifiers returned by :meth:`upload_file`
+            for this conversation. Files apply only to this message and are not reused
+            for subsequent messages.
 
         :returns: the assistant's response
         :rtype: :class:`CobuildAssistantResponse`
@@ -618,23 +714,28 @@ class DSSCobuildConversation(object):
             raise ValueError("conversation_mode must be a CobuildConversationMode, got %r" % conversation_mode)
         if selected_objects is not None:
             self._selected_objects = _DSS_objects_to_selected(self.project_key, selected_objects)
+        conversation_file_ids = list(conversation_file_ids or [])
 
         self._messages.append(CobuildUserMessage({
             "type": "request",
             "message": message,
             "selected_objects": self._selected_objects,
             "conversation_mode": conversation_mode.value,
+            "skills": skills or [],
+            "conversation_file_ids": conversation_file_ids,
         }))
         raw = self.client._perform_json(
             "POST",
             "/projects/%s/cobuild/conversations/%s/messages" % (self.project_key, self.conversation_id),
             body={
                 "message": message,
+                "skills": skills or [],
                 "selectedObjects": self._selected_objects or [],
                 "allowEditProject": allow_edit_project,
                 "allowEditManagedFolderContents": allow_edit_managed_folder_contents or [],
                 "conversationMode": conversation_mode.value,
                 "intelligenceLevel": intelligence_level,
+                "conversationFileIds": conversation_file_ids,
             },
         )
         response = CobuildAssistantResponse(raw)
