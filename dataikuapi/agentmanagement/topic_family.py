@@ -45,7 +45,9 @@ class TopicFamily(object):
 
 
 class TopicFamilyListItem(dict):
-    """A TopicFamily listing entry with local accessors and conversion to a resource handle."""
+    """
+    Basic information about a topic family, with a method to retrieve its TopicFamily handle.
+    """
 
     def __init__(self, client, data):
         super(TopicFamilyListItem, self).__init__(data)

@@ -113,6 +113,49 @@ class DSSRecipe(object):
             "GET", "/projects/%s/recipes/%s" % (self.project_key, self.recipe_name)
         )
 
+    def generate_ai_lineage(self, save_lineage=False):
+        """Generates column lineage from the recipe SQL code.
+
+        Supports SQL query, SQL script, SparkSQL, Hive, and Impala recipes. Uses
+        all declared input/output schemas without sampling data or executing SQL.
+        Requires AI Services to be enabled.
+
+        Example return value:
+
+        .. code-block:: python
+
+            {
+                "manualDataLineages": {
+                    "output_dataset": {
+                        "columnRelationsPatch": [
+                            {
+                                "action": "ADD",
+                                "aiGenerated": True,
+                                "relation": {
+                                    "inputDataset": "input_dataset",
+                                    "inputColumn": "age",
+                                    "outputColumn": "age"
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+
+        This example maps ``input_dataset.age`` to ``output_dataset.age``.
+        Suggestions include only dependencies that contribute to output values.
+        Dataset references are relative to the recipe project, for example ``input_dataset`` or ``OTHER_PROJECT.input_dataset``.
+
+        :param bool save_lineage: Saves non-empty suggestions, replacing existing
+            manual mappings (defaults to False). Failures and empty results do
+            not change saved mappings.
+        :returns: Suggested column mappings grouped by output dataset, as shown above.
+        :rtype: dict
+        """
+        return self.client._perform_json(
+            "POST", "/projects/%s/recipes/%s/generate-ai-lineage" % (self.project_key, self.recipe_name),
+            params={"saveLineage": save_lineage})
+
     def compute_schema_updates(self):
         """
         Computes which updates are required to the outputs of this recipe.

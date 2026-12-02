@@ -394,6 +394,14 @@ class DSSProjectStandardsCheckRunInfo(object):
         self.data = data if data is not None else {}
 
     @property
+    def scopes(self):
+        """
+        :return: names of the scopes that contributed this check, or an empty list if unavailable
+        :rtype: list[str]
+        """
+        return self.data.get("scopes") or []
+
+    @property
     def check(self):
         """
         :return: the original check configuration
@@ -442,6 +450,9 @@ class DSSProjectStandardsRunReport(object):
         self.data = data
         self.project_key = data.get("projectKey")
         self.scope = data.get("scope")
+        self.scopes = data.get("scopes")
+        if self.scopes is None:
+            self.scopes = [self.scope] if self.scope else []
         self.requester = data.get("requester")
         self.start_time = data.get("startTime")
         self.total_duration_ms = data.get("totalDurationMs")
@@ -468,6 +479,27 @@ class DSSProjectStandards(object):
 
     def __init__(self, client):
         self.client = client
+
+    def get_general_parameters(self):
+        """
+        Get the instance-wide Project Standards general parameters. Requires administrator privileges.
+
+        :return: General parameters, including ``enableMultipleScopes``,
+                 ``canSkipProjectStandardsChecks``, ``executionTimeoutMinutes`` and ``containerSelection``.
+        :rtype: dict
+        """
+        return self.client._perform_json("GET", "/project-standards/general-parameters")
+
+    def set_general_parameters(self, general_parameters):
+        """
+        Replace the instance-wide Project Standards general parameters. Requires administrator privileges.
+
+        Retrieve the current parameters with :meth:`get_general_parameters`, modify the desired values,
+        then pass the complete dictionary to this method. Omitted fields revert to their defaults.
+
+        :param dict general_parameters: Complete general parameters dictionary.
+        """
+        self.client._perform_empty("PUT", "/project-standards/general-parameters", body=general_parameters)
 
     def list_check_specs(self, as_type="listitems"):
         """

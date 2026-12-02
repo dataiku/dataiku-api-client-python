@@ -62,10 +62,10 @@ def none_if_throws(f):
 
 
 class DataikuValueCaster(object):
-    def __init__(self, schema):
-        self.casters = self._get_value_casters(schema)
+    def __init__(self, schema, nullable_booleans=False):
+        self.casters = self._get_value_casters(schema, nullable_booleans)
         
-    def _get_value_casters(self, schema):
+    def _get_value_casters(self, schema, nullable_booleans=False):
         def decode(x):
             if sys.version_info > (3,0):
                 return x
@@ -77,12 +77,17 @@ class DataikuValueCaster(object):
                 return None
             else:
                 return date_iso_parser.parse(s)
-    
+
         def str_to_bool(s):
             if s is None:
                 return False
             return s.lower() == "true"
-    
+
+        def str_to_nullable_bool(s):
+            if s is None or len(s) == 0:
+                return None
+            return s.lower() == "true"
+
         CASTERS = {
             "tinyint" : int,
             "smallint" : int,
@@ -93,7 +98,7 @@ class DataikuValueCaster(object):
             "date": parse_iso_date,
             "dateonly": parse_iso_date,
             "datetimenotz": parse_iso_date,
-            "boolean": str_to_bool,
+            "boolean": str_to_nullable_bool if nullable_booleans else str_to_bool,
         }
         return [CASTERS.get(col["type"], decode) for col in schema]
     
@@ -118,9 +123,9 @@ class DataikuStreamedHttpUTF8CSVReader(object):
         self.dataset_name = dataset_name
         self.client = client
 
-    def iter_rows(self):
+    def iter_rows(self, nullable_booleans=False):
         schema = self.schema
-        value_caster = DataikuValueCaster(schema)
+        value_caster = DataikuValueCaster(schema, nullable_booleans=nullable_booleans)
         with closing(self.csv_stream) as r:
             if sys.version_info > (3,0):
                 raw_generator = codecs.iterdecode(r.raw, 'utf-8')

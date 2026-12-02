@@ -2,7 +2,7 @@ import copy
 import json
 import threading
 
-from .utils import DSSTaggableObjectListItem
+from .utils import DSSTaggableObjectListItem, Enum
 from .llm_tracing import (
     prepare_query_for_nested_llm_mesh_call,
 )
@@ -116,6 +116,24 @@ class DSSLLM(object):
         :rtype: :class:`DSSLLMCompletionQuery`
         """
         return DSSLLMCompletionQuery(self)
+
+    def new_decision(self):
+        """
+        Create a new decision query.
+
+        :returns: A handle on the decision query.
+        :rtype: DSSLLMDecisionQuery
+        """
+        return DSSLLMDecisionQuery(self)
+
+    def new_decisions(self):
+        """
+        Create a new multi-decision query.
+
+        :returns: A handle on the multi-decision query.
+        :rtype: DSSLLMDecisionsQuery
+        """
+        return DSSLLMDecisionsQuery(self)
 
     def new_completions(self):
         """
@@ -596,6 +614,660 @@ def _validate_conversation_input_messages(messages):
         raise ValueError(
             "Persisted conversation user/system turns must contain at least one user message"
         )
+
+
+class DSSLLMDecisionQuestionType(Enum):
+    """Decision question types."""
+    CHOICE = "choice"
+    PREDICATE = "predicate"
+    SCORE = "score"
+
+
+class DSSLLMDecisionChoice(object):
+    """
+    An option for a choice question.
+
+    :param value: The choice value.
+    :type value: str | bool
+    :param str description: Optional choice description.
+    """
+    def __init__(self, value, description=None):
+        self.value = value
+        self.description = description
+
+    def to_dict(self):
+        """Return the choice as a dictionary."""
+        choice = {"value": self.value}
+        if self.description is not None:
+            choice["description"] = self.description
+        return choice
+
+
+class DSSLLMDecisionLevel(object):
+    """
+    A level for a score question.
+
+    :param str label: Name of the level.
+    :param str description: Optional level description.
+    """
+    def __init__(self, label, description=None):
+        self.label = label
+        self.description = description
+
+    def to_dict(self):
+        """Return the level as a dictionary."""
+        level = {"label": self.label}
+        if self.description is not None:
+            level["description"] = self.description
+        return level
+
+
+class DSSLLMPredicateCriteria(object):
+    """
+    Descriptions of the outcomes of a predicate question.
+
+    :param str true: Optional description of a true outcome.
+    :param str false: Optional description of a false outcome.
+    """
+    def __init__(self, true=None, false=None):
+        self.true = true
+        self.false = false
+
+    def to_dict(self):
+        """Return the criteria as a dictionary."""
+        criteria = {}
+        if self.true is not None:
+            criteria["true"] = self.true
+        if self.false is not None:
+            criteria["false"] = self.false
+        return criteria
+
+
+class DSSLLMDecisionsQuerySingleQuery(object):
+    """
+    A handle to interact with a decision query within a multi-decision query.
+
+    .. important::
+
+        Do not create this class directly, use :meth:`dataikuapi.dss.llm.DSSLLMDecisionsQuery.new_decision` instead.
+    """
+    def __init__(self):
+        self.dq = {"messages": [], "questions": []}
+
+    def with_input(self, input):
+        """
+        Add a user message. Shorthand for :meth:`with_message`.
+
+        :param input: Input to evaluate. Accepts text and image parts.
+        :type input: str | list[str | dict]
+        :rtype: DSSLLMDecisionsQuerySingleQuery
+        """
+        return self.with_message(input)
+
+    def with_message(self, message, role="user"):
+        """
+        Add a message to the decision query.
+
+        :param message: The message content. User messages accept text and image parts.
+        :type message: str | list[str | dict]
+        :param str role: The message role, such as ``system``, ``user`` or ``assistant``.
+            Defaults to ``user``.
+        :rtype: DSSLLMDecisionsQuerySingleQuery
+        """
+        if isinstance(message, str):
+            message = {"role": role, "content": message}
+        elif isinstance(message, list):
+            message = {
+                "role": role,
+                "parts": [
+                    {"type": "TEXT", "text": part} if isinstance(part, str) else part
+                    for part in message
+                ],
+            }
+        else:
+            raise ValueError(
+                "Decision messages must be a string or a list of strings or content-part dictionaries."
+            )
+        self.dq["messages"].append(message)
+        return self
+
+    def with_question(self, type, instructions, name=None, choices=None, levels=None, criteria=None):
+        """
+        Add a choice, predicate (aka "noul") or score question.
+
+        :param type: The question type.
+        :type type: DSSLLMDecisionQuestionType | str
+        :param instructions: Question instructions. Accepts text and image parts.
+        :type instructions: str | list[str | dict]
+        :param str name: Optional unique question name.
+        :param choices: Choice options as strings, choice objects or dictionaries.
+            Dictionaries contain a string or boolean ``value`` and optional ``description``.
+            Only for choice questions.
+        :type choices: list[str | DSSLLMDecisionChoice | dict] | None
+        :param levels: Ordered score levels. Dictionaries contain a ``label``
+            and optional ``description``.
+            Only for score questions.
+        :type levels: list[DSSLLMDecisionLevel | dict] | None
+        :param criteria: Optional text descriptions for the ``"true"`` and/or ``"false"``
+            outcomes. Only for predicate questions.
+        :type criteria: DSSLLMPredicateCriteria | dict[str, str] | None
+        :raises ValueError: If the question content or options are invalid.
+        :rtype: DSSLLMDecisionsQuerySingleQuery
+        """
+        try:
+            question_type = DSSLLMDecisionQuestionType.PREDICATE if type == "noul" else DSSLLMDecisionQuestionType(type)
+        except ValueError:
+            raise ValueError(
+                "Question %r: Supported decision question types are: choice, predicate (or noul), score. Got: %r"
+                % (name, type)
+            ) from None
+        try:
+            self._validate_question(question_type, instructions, name, choices, levels, criteria)
+        except ValueError as e:
+            raise ValueError("Question %r: %s" % (name, e)) from None
+        if isinstance(instructions, str):
+            instructions = [instructions]
+        question = {
+            "type": question_type.value,
+            "instructions": [
+                {"type": "TEXT", "text": part} if isinstance(part, str) else part
+                for part in instructions
+            ],
+        }
+        if name is not None:
+            question["name"] = name
+        if choices is not None:
+            question["choices"] = [
+                {"value": choice} if isinstance(choice, str) else
+                choice.to_dict() if isinstance(choice, DSSLLMDecisionChoice) else choice
+                for choice in choices
+            ]
+        if levels is not None:
+            question["levels"] = [
+                level.to_dict() if isinstance(level, DSSLLMDecisionLevel) else level
+                for level in levels
+            ]
+        if criteria is not None:
+            question["criteria"] = criteria.to_dict() if isinstance(criteria, DSSLLMPredicateCriteria) else criteria
+        self.dq["questions"].append(question)
+        return self
+
+    def _validate_question(self, question_type, instructions, name, choices, levels, criteria):
+        if not isinstance(instructions, (str, list)) or instructions == []:
+            raise ValueError("Decision question instructions must be a string or a non-empty list of text and image parts.")
+        if isinstance(instructions, list):
+            content_fields = {"TEXT": "text", "IMAGE_INLINE": "inlineImage", "IMAGE_URI": "imageUrl"}
+            for part in instructions:
+                if isinstance(part, str):
+                    continue
+                if not isinstance(part, dict) or part.get("type") not in content_fields:
+                    raise ValueError("Decision question instructions only support TEXT, IMAGE_INLINE and IMAGE_URI parts.")
+                if not isinstance(part.get(content_fields[part["type"]]), str):
+                    raise ValueError("Decision question instruction parts must have string content.")
+        if name is not None:
+            if not isinstance(name, str):
+                raise ValueError("Decision question names must be strings.")
+            if any(existing.get("name") == name for existing in self.dq["questions"]):
+                raise ValueError("Decision question names must be unique.")
+        if question_type == DSSLLMDecisionQuestionType.CHOICE:
+            if not isinstance(choices, list) or len(choices) < 2:
+                raise ValueError("A choice question requires at least two unique choices.")
+            values = set()
+            for choice in choices:
+                if isinstance(choice, DSSLLMDecisionChoice):
+                    value = choice.value
+                elif isinstance(choice, dict):
+                    value = choice.get("value")
+                else:
+                    value = choice if isinstance(choice, str) else None
+                if not isinstance(value, (str, bool)):
+                    raise ValueError("Each choice requires a string or boolean value.")
+                if value in values:
+                    raise ValueError("Choice values must be unique strings or booleans.")
+                values.add(value)
+        elif question_type == DSSLLMDecisionQuestionType.SCORE:
+            if not isinstance(levels, list) or len(levels) < 2:
+                raise ValueError("A score question requires at least two ordered levels.")
+            for level in levels:
+                if isinstance(level, DSSLLMDecisionLevel):
+                    level = level.to_dict()
+                if not isinstance(level, dict) or level.get("label") is None:
+                    raise ValueError("Each score level requires a label.")
+        elif criteria is not None and not isinstance(criteria, (DSSLLMPredicateCriteria, dict)):
+            raise ValueError("Predicate criteria must be a DSSLLMPredicateCriteria or a dictionary.")
+
+    def with_choice_question(self, instructions, choices, name=None):
+        """
+        Add a choice question.
+
+        :param instructions: Question instructions. Accepts text and image parts.
+        :type instructions: str | list[str | dict]
+        :param choices: Choice options as strings, choice objects or dictionaries.
+            Dictionaries contain a string or boolean ``value`` and optional ``description``.
+        :type choices: list[str | DSSLLMDecisionChoice | dict]
+        :param str name: Optional unique question name.
+        :rtype: DSSLLMDecisionsQuerySingleQuery
+        """
+        return self.with_question(DSSLLMDecisionQuestionType.CHOICE, instructions, name=name, choices=choices)
+
+    def with_predicate_question(self, instructions, name=None, criteria=None):
+        """
+        Add a predicate question.
+
+        :param instructions: Question instructions. Accepts text and image parts.
+        :type instructions: str | list[str | dict]
+        :param str name: Optional unique question name.
+        :param criteria: Optional text descriptions for the ``"true"`` and/or ``"false"``
+            outcomes.
+        :type criteria: DSSLLMPredicateCriteria | dict[str, str] | None
+        :rtype: DSSLLMDecisionsQuerySingleQuery
+        """
+        return self.with_question(DSSLLMDecisionQuestionType.PREDICATE, instructions, name=name, criteria=criteria)
+
+    def with_score_question(self, instructions, levels, name=None):
+        """
+        Add a score question.
+
+        :param instructions: Question instructions. Accepts text and image parts.
+        :type instructions: str | list[str | dict]
+        :param levels: Ordered score levels. Dictionaries contain a ``label``
+            and optional ``description``.
+        :type levels: list[DSSLLMDecisionLevel | dict]
+        :param str name: Optional unique question name.
+        :rtype: DSSLLMDecisionsQuerySingleQuery
+        """
+        return self.with_question(DSSLLMDecisionQuestionType.SCORE, instructions, name=name, levels=levels)
+
+
+def _execute_decision_queries(llm, queries, settings):
+    for query in queries:
+        if not query["messages"] or not query["questions"]:
+            raise ValueError("At least one decision message and one question are required.")
+    headers = {}
+    if hasattr(_dku_bypass_guardrail_ls, "current_bypass_token"):
+        headers["x-dku-guardrails-bypass-token"] = _dku_bypass_guardrail_ls.current_bypass_token
+    response = llm.client._perform_json(
+        "POST", "/projects/%s/llms/decisions" % llm.project_key,
+        body={"llmId": llm.llm_id, "queries": queries, "settings": settings},
+        headers=headers,
+    )
+    return response["responses"]
+
+
+class DSSLLMDecisionQuery(DSSLLMDecisionsQuerySingleQuery):
+    """
+    A handle to interact with a decision query.
+
+    .. important::
+
+        Do not create this class directly, use :meth:`dataikuapi.dss.llm.DSSLLM.new_decision` instead.
+    """
+    def __init__(self, llm):
+        super().__init__()
+        self.llm = llm
+        self._settings = {}
+
+    @property
+    def settings(self):
+        """The decision request settings.
+
+        :rtype: dict
+        """
+        return self._settings
+
+    def with_context(self, context):
+        """
+        Set the LLM Mesh context.
+
+        :param dict context: Context for the request.
+        :rtype: DSSLLMDecisionQuery
+        """
+        self._settings["context"] = context
+        return self
+
+    def execute(self):
+        """
+        Run the decision query.
+
+        :returns: The decision query result.
+        :rtype: DSSLLMDecisionResponse
+        """
+        self._settings = prepare_query_for_nested_llm_mesh_call(self._settings)
+        responses = _execute_decision_queries(self.llm, [self.dq], self._settings)
+        return DSSLLMDecisionResponse(responses[0])
+
+
+class DSSLLMDecisionsQuery(object):
+    """
+    A handle to interact with a multi-decision query.
+
+    .. important::
+
+        Do not create this class directly, use :meth:`dataikuapi.dss.llm.DSSLLM.new_decisions` instead.
+    """
+    def __init__(self, llm):
+        self.llm = llm
+        self.queries = []
+        self._settings = {}
+
+    @property
+    def settings(self):
+        """The shared decision request settings.
+
+        :rtype: dict
+        """
+        return self._settings
+
+    def with_context(self, context):
+        """
+        Set the LLM Mesh context for the batch.
+
+        :param dict context: Context for the request.
+        :rtype: DSSLLMDecisionsQuery
+        """
+        self._settings["context"] = context
+        return self
+
+    def new_decision(self):
+        """
+        Add a decision query to the batch.
+
+        :rtype: DSSLLMDecisionsQuerySingleQuery
+        """
+        query = DSSLLMDecisionsQuerySingleQuery()
+        self.queries.append(query)
+        return query
+
+    def execute(self):
+        """
+        Run the decision queries.
+
+        :rtype: DSSLLMDecisionsResponse
+        """
+        self._settings = prepare_query_for_nested_llm_mesh_call(self._settings)
+        responses = _execute_decision_queries(self.llm, [query.dq for query in self.queries], self._settings)
+        return DSSLLMDecisionsResponse(responses)
+
+
+class DSSLLMDecisionAnswer(object):
+    """
+    Base class for decision answers.
+
+    .. important::
+
+        Do not create this class directly, use :attr:`dataikuapi.dss.llm.DSSLLMDecisionResponse.answers` instead.
+    """
+    def __init__(self, raw_answer):
+        self._raw = raw_answer
+
+    @property
+    def name(self):
+        """Question name, or ``None`` for an unnamed question.
+
+        :rtype: str | None
+        """
+        return self._raw.get("name")
+
+    @property
+    def type(self):
+        """Answer type: ``choice``, ``predicate``, ``score`` or ``refusal``.
+
+        :rtype: str
+        """
+        return self._raw["type"]
+
+
+class DSSLLMDecisionProbability(object):
+    """
+    A handle to a choice option or score level and its probability.
+
+    .. important::
+
+        Do not create this class directly, use :attr:`dataikuapi.dss.llm.DSSLLMDecisionChoiceAnswer.probabilities` or
+        :attr:`dataikuapi.dss.llm.DSSLLMDecisionScoreAnswer.probabilities` instead.
+    """
+    def __init__(self, raw_probability):
+        self._raw = raw_probability
+
+    @property
+    def value(self):
+        """Choice value or zero-based score level index.
+
+        :rtype: str | bool | int
+        """
+        return self._raw["value"]
+
+    @property
+    def label(self):
+        """Score level label, or ``None`` for a choice option.
+
+        :rtype: str | None
+        """
+        return self._raw.get("label")
+
+    @property
+    def probability(self):
+        """Probability assigned to this option or level.
+
+        :rtype: float
+        """
+        return self._raw["probability"]
+
+
+class DSSLLMDecisionChoiceAnswer(DSSLLMDecisionAnswer):
+    """
+    A handle to a choice answer, including confidence and option probabilities.
+
+    .. important::
+
+        Do not create this class directly, use :attr:`dataikuapi.dss.llm.DSSLLMDecisionResponse.answers` instead.
+    """
+    def __repr__(self):
+        return "<DSSLLMDecisionChoiceAnswer name=%r choice=%r confidence=%r>" % (
+            self.name, self.choice, self.confidence
+        )
+
+    @property
+    def choice(self):
+        """Selected value from the supplied choices.
+
+        :rtype: str | bool
+        """
+        return self._raw["choice"]
+
+    @property
+    def confidence(self):
+        """Provider confidence in the answer.
+
+        :rtype: float
+        """
+        return self._raw["confidence"]
+
+    @property
+    def probabilities(self):
+        """Probability for each choice option.
+
+        :rtype: list[DSSLLMDecisionProbability]
+        """
+        return [DSSLLMDecisionProbability(item) for item in self._raw["probabilities"]]
+
+
+class DSSLLMDecisionPredicateAnswer(DSSLLMDecisionAnswer):
+    """
+    A handle to a predicate (aka "noul") answer, estimating the probability that the question's condition is true.
+
+    .. important::
+
+        Do not create this class directly, use :attr:`dataikuapi.dss.llm.DSSLLMDecisionResponse.answers` instead.
+    """
+    def __repr__(self):
+        return "<DSSLLMDecisionPredicateAnswer name=%r probability=%r>" % (
+            self.name, self.probability
+        )
+
+    @property
+    def probability(self):
+        """Probability that the condition is true, between 0 and 1.
+
+        :rtype: float
+        """
+        return self._raw["probability"]
+
+
+class DSSLLMDecisionScoreAnswer(DSSLLMDecisionAnswer):
+    """
+    A handle to a score answer, including confidence and ordered level probabilities.
+
+    .. important::
+
+        Do not create this class directly, use :attr:`dataikuapi.dss.llm.DSSLLMDecisionResponse.answers` instead.
+    """
+    def __repr__(self):
+        return "<DSSLLMDecisionScoreAnswer name=%r score=%r confidence=%r>" % (
+            self.name, self.score, self.confidence
+        )
+
+    @property
+    def score(self):
+        """Probability-weighted average of zero-based level indices.
+
+        :rtype: float
+        """
+        return self._raw["score"]
+
+    @property
+    def confidence(self):
+        """Provider confidence in the answer.
+
+        :rtype: float
+        """
+        return self._raw["confidence"]
+
+    @property
+    def probabilities(self):
+        """Probability for each ordered score level.
+
+        :rtype: list[DSSLLMDecisionProbability]
+        """
+        return [DSSLLMDecisionProbability(item) for item in self._raw["probabilities"]]
+
+
+class DSSLLMDecisionRefusalAnswer(DSSLLMDecisionAnswer):
+    """
+    A handle to an answer indicating that the model declined to answer a question.
+
+    .. important::
+
+        Do not create this class directly, use :attr:`dataikuapi.dss.llm.DSSLLMDecisionResponse.answers` instead.
+    """
+    def __repr__(self):
+        return "<DSSLLMDecisionRefusalAnswer name=%r>" % self.name
+
+
+class DSSLLMDecisionResponse(object):
+    """
+    A handle to interact with a decision query result.
+
+    .. important::
+
+        Do not create this class directly, use :meth:`dataikuapi.dss.llm.DSSLLMDecisionQuery.execute` or
+        :attr:`dataikuapi.dss.llm.DSSLLMDecisionsResponse.responses` instead.
+    """
+    def __init__(self, raw_resp):
+        self._raw = raw_resp
+        self._answers = None
+
+    @property
+    def success(self):
+        """Whether the decision query succeeded.
+
+        :rtype: bool
+        """
+        return self._raw["ok"]
+
+    @property
+    def error_message(self):
+        """The error message for a failed query, if any.
+
+        :rtype: str | None
+        """
+        return self._raw.get("errorMessage")
+
+    @property
+    def answers(self):
+        """
+        Answers in question order.
+
+        :rtype: list[DSSLLMDecisionAnswer]
+        """
+        self._fail_unless_success()
+        if self._answers is None:
+            answer_types = {
+                "choice": DSSLLMDecisionChoiceAnswer,
+                "predicate": DSSLLMDecisionPredicateAnswer,
+                "score": DSSLLMDecisionScoreAnswer,
+                "refusal": DSSLLMDecisionRefusalAnswer,
+            }
+            answers = []
+            for answer in self._raw["answers"]:
+                answer_type = answer["type"]
+                if answer_type not in answer_types:
+                    raise LLMException("Unsupported decision answer type: %s" % answer_type)
+                answers.append(answer_types[answer_type](answer))
+            self._answers = answers
+        return self._answers
+
+    @property
+    def trace(self):
+        """The decision query trace, if available.
+
+        :rtype: dict | None
+        """
+        return self._raw.get("trace")
+
+    @property
+    def total_usage(self):
+        """Usage aggregated across the query trace.
+
+        :rtype: dict | None
+        """
+        return self._raw.get("totalUsage")
+
+    def get_raw(self):
+        """
+        Retrieve the complete response as returned by DSS.
+
+        :rtype: dict
+        """
+        return self._raw
+
+    def _fail_unless_success(self):
+        if not self.success:
+            error_message = self._raw.get("errorMessage")
+            error_code = self._raw.get("errorCode")
+            error_type = self._raw.get("errorType")
+            error_source = self._raw.get("errorSource")
+            raise LLMException(error_message, error_code, error_type, error_source)
+
+
+class DSSLLMDecisionsResponse(object):
+    """
+    A handle to interact with a multi-decision response.
+
+    .. important::
+
+        Do not create this class directly, use :meth:`dataikuapi.dss.llm.DSSLLMDecisionsQuery.execute` instead.
+    """
+    def __init__(self, raw_resp):
+        self._raw = raw_resp
+
+    @property
+    def responses(self):
+        """The decision results in query order.
+
+        :rtype: list[DSSLLMDecisionResponse]
+        """
+        return [DSSLLMDecisionResponse(response) for response in self._raw]
 
 
 class DSSLLMEmbeddingsQuery(object):

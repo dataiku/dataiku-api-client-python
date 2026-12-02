@@ -73,7 +73,7 @@ class DSSPluginSettingsBase(object):
         """
         Save the settings to DSS.
         """
-        self.client._perform_empty("POST", "/plugins/%s/settings" % (self.plugin_id),
+        return self.client._perform_json("POST", "/plugins/%s/settings" % (self.plugin_id),
                                    params={"projectKey": self.project_key},
                                    body=self.settings)
 
@@ -140,7 +140,9 @@ class DSSPluginProjectSettings(DSSPluginSettingsBase):
         :return: A :class:`~dataikuapi.dss.future.DSSFuture` representing the save post process
         :rtype: :class:`~dataikuapi.dss.future.DSSFuture`
         """
-        resp = self.client._perform_json("POST", "/plugins/%s/settings/future" % (self.plugin_id), body=self.settings)
+        resp = self.client._perform_json("POST", "/plugins/%s/settings/future" % (self.plugin_id),
+                                         params={"projectKey": self.project_key},
+                                         body=self.settings)
         return DSSFuture.from_resp(self.client, resp)
 
 
@@ -537,8 +539,7 @@ class DSSPlugin(object):
             This call requires an API key with either:
 
                 * DSS admin permissions
-                * permission to develop plugins
-                * tied to a user with admin privileges on the plugin
+                * admin permissions on the plugin
 
         :return: a handle on the settings
         :rtype: :class:`DSSPluginSettings`
@@ -555,8 +556,7 @@ class DSSPlugin(object):
             This call requires an API key with either:
 
                 * DSS admin permissions
-                * permission to develop plugins
-                * tied to a user with admin privileges on the plugin
+                * admin permissions on the project
 
         :return: a handle on the project-level settings
         :rtype: :class:`DSSPluginProjectSettings`
@@ -599,7 +599,7 @@ class DSSPlugin(object):
             settings.set_code_env(env_name)
             settings.save()
 
-        :param string python_interpreter: which version of python to use. Possible values: PYTHON27, PYTHON34, PYTHON35, PYTHON36, PYTHON37, PYTHON38, PYTHON39, PYTHON310, PYTHON311, PYTHON312, PYTHON313, PYTHON314 (experimental)
+        :param string python_interpreter: which version of python to use. Possible values: PYTHON27, PYTHON34, PYTHON35, PYTHON36, PYTHON37, PYTHON38, PYTHON39, PYTHON310, PYTHON311, PYTHON312, PYTHON313, PYTHON314, PYTHON315
         :param boolean conda: if True use conda to create the code env, if False use virtualenv and pip.
 
         :return: a handle on the operation
@@ -613,7 +613,7 @@ class DSSPlugin(object):
         return DSSFuture.from_resp(self.client, ret)
 
 
-    def update_code_env(self):
+    def update_code_env(self, force_rebuild_env=False):
         """
         Start an update of the code env of the plugin.
 
@@ -634,10 +634,13 @@ class DSSPlugin(object):
             future = plugin.update_code_env()
             future.wait_for_result()
 
+        :param boolean force_rebuild_env: whether to rebuild the code env from scratch (default: False).
+
         :return: a handle on the operation
         :rtype: :class:`dataikuapi.dss.future.DSSFuture` 
         """
-        ret = self.client._perform_json("POST", "/plugins/%s/code-env/actions/update" % (self.plugin_id))
+        body = {"forceRebuildEnv": True} if force_rebuild_env else None
+        ret = self.client._perform_json("POST", "/plugins/%s/code-env/actions/update" % (self.plugin_id), body=body)
         return DSSFuture.from_resp(self.client, ret)
 
 

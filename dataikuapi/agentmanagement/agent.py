@@ -1,4 +1,5 @@
 from .metrics import AgentBucketedMetricsFetchResults
+from ..dss.future import DSSFuture
 from ._utils import dku_quote_fn, _format_list
 from .risk import RiskAssessment
 from .operations import Operation
@@ -9,8 +10,8 @@ class AgentFilter(object):
     """
     Agent filter accepted by search, metric retrieval and bulk action methods.
 
-    Values within each list criterion, including scopes, are combined with OR.
-    Different criteria are combined with AND.
+    Within each criterion, an agent can match any value (OR). When several criteria
+    are set, the agent must match all of them (AND). This also applies to scopes.
     """
 
     NO_TAGS = "__NO_TAGS__"
@@ -27,6 +28,9 @@ class AgentFilter(object):
     STATE_IGNORED = "IGNORED"
     STATE_ARCHIVED = "ARCHIVED"
 
+    OWNERSHIP_MY_AGENTS = "MY_AGENTS"
+    OWNERSHIP_NO_OWNER = "NO_OWNER"
+
     def __init__(self):
         self.text_filter = None
         self.agent_ids = None
@@ -38,40 +42,120 @@ class AgentFilter(object):
         self.tags = None
         self.states = None
         self.favorites = None
+        self.ownership = None
+        self.dynamic_fields = None
 
     def with_text_filter(self, text_filter):
+        """
+        Matches the supplied text against searchable agent metadata.
+
+        :param str text_filter: text to search for
+        :rtype: :class:`dataikuapi.agentmanagement.agent.AgentFilter`
+        """
         self.text_filter = text_filter
         return self
 
     def with_agent_ids(self, *agent_ids):
+        """
+        Selects agents with one of these IDs.
+
+        The same agent ID can exist on several platforms. Use :meth:`with_platform_ids`
+        to restrict the search to a specific platform.
+
+        Without a platform filter, this example searches all platforms for agents
+        with ID ``support-agent``:
+
+        .. code-block:: python
+
+            from dataikuapi import AgentFilter
+
+            agents = client.list_agents(
+                agent_filter=AgentFilter().with_agent_ids("support-agent")
+            )
+
+        With a platform filter, this example selects the agent with ID ``support-agent``
+        on the platform whose ID is ``production``:
+
+        .. code-block:: python
+
+            agents = client.list_agents(
+                agent_filter=AgentFilter().with_platform_ids("production").with_agent_ids("support-agent")
+            )
+
+        :param str agent_ids: one or more agent IDs
+        :rtype: :class:`dataikuapi.agentmanagement.agent.AgentFilter`
+        """
         self.agent_ids = list(agent_ids)
         return self
 
     def with_scope_ids(self, *scope_ids):
+        """
+        Selects agents in any of the supplied scopes.
+
+        :param str scope_ids: one or more scope IDs
+        :rtype: :class:`dataikuapi.agentmanagement.agent.AgentFilter`
+        """
         self.scope_ids = list(scope_ids)
         return self
 
     def with_platform_types(self, *platform_types):
+        """
+        Selects agents on any of the supplied provider types.
+
+        :param str platform_types: one or more provider types, such as Dataiku or Bedrock
+        :rtype: :class:`dataikuapi.agentmanagement.agent.AgentFilter`
+        """
         self.platform_types = list(platform_types)
         return self
 
     def with_platform_ids(self, *platform_ids):
+        """
+        Selects agents on any of the supplied platforms.
+
+        :param str platform_ids: one or more platform IDs, rather than display names
+        :rtype: :class:`dataikuapi.agentmanagement.agent.AgentFilter`
+        """
         self.platform_ids = list(platform_ids)
         return self
 
     def with_discovery_statuses(self, *discovery_statuses):
+        """
+        Selects agents by their discovery status.
+
+        :param str discovery_statuses: one or more of FOUND, NOT_FOUND, or MANUALLY_ADDED
+        :rtype: :class:`dataikuapi.agentmanagement.agent.AgentFilter`
+        """
         self.discovery_statuses = list(discovery_statuses)
         return self
 
     def with_risk_sign_offs(self, *risk_sign_offs):
+        """
+        Selects agents according to risk-assessment validation.
+
+        :param str risk_sign_offs: SIGNED_OFF, NOT_SIGNED_OFF, or both
+        :rtype: :class:`dataikuapi.agentmanagement.agent.AgentFilter`
+        """
         self.risk_sign_offs = list(risk_sign_offs)
         return self
 
     def with_tags(self, *tags):
+        """
+        Selects agents with any supplied tag. Use NO_TAGS to select untagged agents.
+
+        :param str tags: one or more tag names, or AgentFilter.NO_TAGS
+        :rtype: :class:`dataikuapi.agentmanagement.agent.AgentFilter`
+        """
         self.tags = list(tags)
         return self
 
     def with_states(self, *states):
+        """
+        Selects agents by their Agent Management state, regardless of whether they are
+        enabled or disabled on their remote platform.
+
+        :param str states: one or more of DISCOVERED, MANAGED, IGNORED, or ARCHIVED
+        :rtype: :class:`dataikuapi.agentmanagement.agent.AgentFilter`
+        """
         self.states = list(states)
         return self
 
@@ -88,6 +172,37 @@ class AgentFilter(object):
         self.favorites = favorites
         return self
 
+    def with_ownership(self, *ownership):
+        """
+        Selects agents by owner.
+
+        MY_AGENTS matches agents owned by the authenticated user or one of their groups.
+        NO_OWNER matches agents without an owner. Use ``user:<login>`` or ``group:<name>``
+        for an explicit owner, subject to user and group visibility restrictions.
+
+        :param str ownership: one or more of OWNERSHIP_MY_AGENTS, OWNERSHIP_NO_OWNER,
+            ``user:<login>`` or ``group:<name>``
+        :rtype: :class:`dataikuapi.agentmanagement.agent.AgentFilter`
+        """
+        self.ownership = list(ownership)
+        return self
+
+    def with_dynamic_field(self, field_name, *values):
+        """
+        Selects agents whose dynamic field matches any supplied value.
+
+        Values are exact matches expressed as strings. Calls for different fields are
+        combined with AND. Repeating this method for the same field replaces its values.
+
+        :param str field_name: name of a configured dynamic field
+        :param str values: accepted field values; omit to remove the criterion for this field
+        :rtype: :class:`dataikuapi.agentmanagement.agent.AgentFilter`
+        """
+        if self.dynamic_fields is None:
+            self.dynamic_fields = {}
+        self.dynamic_fields[field_name] = list(values)
+        return self
+
     def _as_dict(self):
         return {
             name: value for name, value in (
@@ -101,6 +216,8 @@ class AgentFilter(object):
                 ("tags", self.tags),
                 ("state", self.states),
                 ("favorites", self.favorites),
+                ("ownership", self.ownership),
+                ("dynamicFields", self.dynamic_fields),
             ) if value is not None
         }
 
@@ -145,7 +262,8 @@ class Agent(object):
 
     def list_alert_configurations(self, as_type="listitems"):
         """
-        Lists alert configurations owned on this agent, not configurations from other levels.
+        Lists alert configurations defined on this agent. Configurations inherited from
+        other levels are not included.
 
         :param str as_type: "listitems"/"listitem" returns list items; "objects"/"object" returns handles of :class:`dataikuapi.agentmanagement.alerting.AlertConfiguration`
         :returns: a list - see ``as_type`` for more information
@@ -157,7 +275,7 @@ class Agent(object):
 
     def new_alert_configuration(self, type="metric", name=None):
         """
-        Initializes a new alert configuration builder owned by this agent.
+        Creates a builder for a new alert configuration on this agent.
 
         Configure the returned builder, then call its ``create()`` method to submit it.
 
@@ -173,7 +291,7 @@ class Agent(object):
 
     def get_alert_configuration(self, configuration_id):
         """
-        Returns a handle to an alert configuration owned on this agent.
+        Returns a handle to an alert configuration defined on this agent.
 
         :param str configuration_id: configuration ID
         :rtype: :class:`dataikuapi.agentmanagement.alerting.AlertConfiguration`
@@ -187,8 +305,8 @@ class Agent(object):
         Configurations apply independently, without overriding one another. Disabled and incomplete configurations
         are included; edit each configuration where it was defined.
 
-        Each result contains ``configuration``, its resolved ``loc``, and ``latestEvaluation`` when available,
-        even if no alert has opened. Unavailable evaluations do not imply recovery.
+        Each result contains ``configuration``, its location in ``loc``, and ``latestEvaluation`` when available,
+        even if no alert has opened. An unavailable evaluation does not mean that the alert condition has returned to normal.
         Evaluation results may include shared ``breachProgress`` and policy-specific ``diagnostics``, identified by ``type``.
         Timestamps are in milliseconds since the Unix epoch.
 
@@ -199,20 +317,24 @@ class Agent(object):
 
     def evaluate_alerts(self, mode="DUE"):
         """
-        Queues alert evaluation through the scheduler for this agent, whether or not periodic
-        evaluation is enabled. Evaluation errors are logged asynchronously.
+        Queues alert evaluation for this agent.
 
-        :param str mode: ``DUE`` processes pending metric buckets within the catch-up limit.
-                         ``FORCE_LATEST`` recomputes the latest completed eligible bucket and
-                         corrects its alerts. ``FORCE_CATCH_UP`` does the same for the last N
-                         buckets, where N is the configured catch-up depth. Both read additional
-                         supporting history when consecutive breaches require it. Affected alerts
-                         remain in history as invalidated. Replacements have new IDs, even when
-                         recomputed values are unchanged, and do not inherit acknowledgements;
-                         these remain on the original alerts. Missing target observations prevent
-                         correction of the requested range. Missing older supporting observations
-                         also prevent correction when too few consecutive breaches remain to establish the observed severity.
-                         Agent-review alerts evaluate the latest eligible review run in every mode.
+        Evaluation runs in the background, even when scheduled evaluation is disabled.
+        The ``DUE`` mode processes pending metric intervals up to the configured catch-up limit.
+
+        The forced modes mark affected alerts as invalid in the history. Replacement alerts
+        have new IDs, even if the values are unchanged. Acknowledgements stay on the original
+        alerts and are not copied to replacements.
+
+        Both forced modes can read older data to check consecutive threshold violations.
+        Missing observations in the requested intervals prevent their correction. Missing
+        older observations also prevent correction if there are too few consecutive threshold
+        violations to determine the severity. Agent review alerts always evaluate the latest
+        eligible review run, regardless of the mode.
+
+        :param str mode: ``DUE`` to evaluate pending intervals; ``FORCE_LATEST`` to evaluate
+            the latest completed eligible interval again; or ``FORCE_CATCH_UP`` to do this
+            for the configured number of recent intervals
         :returns: number of agents included in the queued request
         :rtype: int
         """
@@ -228,7 +350,8 @@ class Agent(object):
         Starts disabling this agent on its remote platform.
 
         :param bool allow_destructive: accept an irreversible disable operation, including permanent deletion of
-            remote resources (default: False). Without this consent, the server rejects destructive operations.
+            remote resources (default: False). If False, the server rejects irreversible operations.
+
         This method returns before the operation completes. Call ``wait_for_result()`` on the returned operation to wait.
 
         :returns: the Agent Management operation tracking the activation change
@@ -249,16 +372,16 @@ class Agent(object):
         response = self.client._perform_json("POST", self._path("actions/enable"))
         return Operation(self.client, self.platform_id, response["operation"]["id"], self.agent_id)
 
-    def setup_monitoring(self, run_first_fetch=True, include_in_uptime_tests=True, **kwargs):
+    def setup_monitoring(self, run_first_fetch=True, include_in_uptime_tests=False, **kwargs):
         """
-        Enables monitoring for this agent and provisions its monitoring resources.
+        Enables monitoring for this agent and creates its monitoring resources.
 
         For multiple agents, prefer a single call to :meth:`dataikuapi.agentmanagement.platform.Platform.setup_monitoring`
-        to set them up in one pass. Administration rights are required on this agent.
+        to set them up in one call. Administration rights are required on this agent.
 
         :param boolean run_first_fetch: whether to launch the initial data fetch (default: True)
-        :param boolean include_in_uptime_tests: whether to include this agent in supported uptime tests (default: True)
-        :param str project_key: optional project in which to provision monitoring resources
+        :param boolean include_in_uptime_tests: whether to include this agent in supported uptime tests (default: False)
+        :param str project_key: optional project in which to create monitoring resources
         :param str connection_name: optional connection for managed monitoring datasets
         :param str partitioning: optional time partitioning, ``NONE`` or ``DAY``
         :returns: setup results containing ``configuredAgentIds`` and ``warnings``; check warnings if the agent could not be configured
@@ -293,7 +416,8 @@ class Agent(object):
 
     def get_available_metric_ids(self):
         """
-        Lists metric identifiers supported by this agent and their query compatibility.
+        Lists the metric identifiers supported by this agent and the query methods
+        that can return them.
 
         Each dictionary contains ``id``, ``supportsBuckets`` and ``supportsTimeSeries``, as documented by
         :meth:`dataikuapi.AgentManagementClient.get_available_metric_ids`. Includes configured business KPIs.
@@ -309,13 +433,13 @@ class Agent(object):
         Returns stored time-series values for this agent.
 
         ``metrics`` uses the qualified identifiers and compact tabular response documented by
-        :meth:`dataikuapi.AgentManagementClient.get_metric_time_series`. The agent is selected through the global endpoint.
+        :meth:`dataikuapi.AgentManagementClient.get_metric_time_series`. This method calls the instance API and restricts the query to this agent.
         Set ``latest_only=True`` and omit both timestamps to get the latest available values.
 
         :param list metrics: qualified metric identifiers
-        :param int or datetime from_time: inclusive lower bound, as epoch milliseconds or a timezone-aware datetime;
+        :param int or datetime from_time: inclusive lower bound, as epoch milliseconds or a datetime with a timezone;
             required unless ``latest_only=True``
-        :param int or datetime to_time: optional exclusive upper bound, as epoch milliseconds or a timezone-aware datetime
+        :param int or datetime to_time: optional exclusive upper bound, as epoch milliseconds or a datetime with a timezone
         :param boolean latest_only: return at most the latest row of each logical series
         :rtype: list of dict
         """
@@ -332,12 +456,12 @@ class Agent(object):
         response documented by :meth:`dataikuapi.AgentManagementClient.get_metric_buckets`. The agent is selected through the
         global endpoint. Use ``series()`` for the unified table, ``raw_data()`` for the grouped
         response, ``single_series(metric_id)`` for bucket tuples, and ``values_at_time(time)``
-        for values in the bucket containing an epoch millisecond timestamp or aware datetime.
+        for values in the bucket containing an epoch millisecond timestamp or datetime with a timezone.
 
         :param list metrics: qualified metric identifiers
         :param str bucket: ``HOUR``, ``DAY``, ``WEEK`` or ``MONTH``
-        :param int or datetime from_time: required inclusive lower bound, as epoch milliseconds or a timezone-aware datetime
-        :param int or datetime to_time: optional exclusive upper bound, as epoch milliseconds or a timezone-aware datetime
+        :param int or datetime from_time: required inclusive lower bound, as epoch milliseconds or a datetime with a timezone
+        :param int or datetime to_time: optional exclusive upper bound, as epoch milliseconds or a datetime with a timezone
         :rtype: dataikuapi.agentmanagement.metrics.AgentBucketedMetricsFetchResults
         """
         agent_filter = AgentFilter().with_platform_ids(self.platform_id).with_agent_ids(self.agent_id)
@@ -378,6 +502,62 @@ class Agent(object):
     #     body = None if configuration is None else {"configuration": configuration}
     #     response = self.client._perform_json("POST", self._path("log-fetch/actions/validate"), body=body)
     #     return response.get("valid", False)
+
+    def start_diagnostic(self, include_logs=True, include_log_datasets=False, sampling_mode="COUNT",
+                         first=False, interaction_count=200, max_interaction_bytes=20 * 1024 * 1024):
+        """
+        Starts generating an agent diagnostic. Requires agent administrator permissions.
+
+        Includes platform configuration with platform administrator permissions and redacted scan/fetch
+        connections with instance administrator permissions. Omissions are explained in ``diag.log``.
+
+        :param bool include_logs: include log files, latest operations and filtered SQLite (default: True)
+        :param bool include_log_datasets: include accessible interaction and conversation CSVs (default: False)
+        :param str sampling_mode: COUNT, SIZE or ALL (default: COUNT)
+        :param bool first: select earliest interactions instead of latest (default: False)
+        :param int interaction_count: positive interaction count for COUNT (default: 200)
+        :param int max_interaction_bytes: positive interaction CSV byte limit for SIZE (default: 20 MiB).
+            Corresponding conversations are added after applying this limit.
+        :returns: a future whose result is the diagnostic ID, for :meth:`download_diagnostic`
+        :rtype: :class:`dataikuapi.dss.future.DSSFuture`
+        """
+        response = self.client._perform_json("POST", self._path("diagnostics"), body={
+            "includeLogs": include_logs,
+            "includeLogDatasets": include_log_datasets,
+            "samplingMode": sampling_mode,
+            "first": first,
+            "interactionCount": interaction_count,
+            "maxInteractionBytes": max_interaction_bytes
+        })
+        return DSSFuture.from_resp(self.client, response)
+
+    def download_diagnostic(self, diagnostic_id):
+        """
+        Downloads a diagnostic archive. Agent admin rights apply at download and dataset rights at generation only.
+
+        Platform configuration requires platform admin rights. Connection copies require instance admin rights.
+
+        :param str diagnostic_id: ID returned by :meth:`start_diagnostic`'s future
+        :returns: a streamed ZIP response; close it after consuming ``iter_content``
+        :rtype: :class:`requests.Response`
+        """
+        return self.client._perform_raw("GET", self._path("diagnostics/%s/archive" % dku_quote_fn(diagnostic_id, safe="")))
+
+    def start_run_uptime_test(self):
+        """
+        Starts an uptime test for this agent.
+
+        This method returns before the test completes. Call ``wait_for_result()`` on
+        the returned operation to wait.
+
+        Requires write access to this agent. The agent must be included in
+        uptime tests. The test starts when a platform uptime query slot is available.
+
+        :returns: the operation tracking this agent's uptime test
+        :rtype: :class:`dataikuapi.agentmanagement.operations.Operation`
+        """
+        response = self.client._perform_json("POST", self._path("actions/run-uptime-test"))
+        return Operation(self.client, self.platform_id, response["operation"]["id"], self.agent_id)
 
     def start_fetch_logs(self):
         """
@@ -421,7 +601,7 @@ class Agent(object):
 
     def create_external_agent(self, project_key, name):
         """
-        Creates a DSS external agent backed by this monitored agent.
+        Creates a DSS external agent that connects to this monitored agent.
 
         :param str project_key: project in which to create the external agent
         :param str name: name of the external agent
@@ -553,10 +733,10 @@ class AgentSettings(object):
         """
         Returns the raw settings of this agent.
 
-        Only an agent administrator can change ``configuration["agentOwner"]``.
-        Use ``{"user": "login"}``, ``{"group": "name"}``, or ``None`` to remove
-        the owner, then call :meth:`save`. Ownership grants implicit administration
-        rights without changing explicit permissions.
+        An agent editor can change ``configuration["agentOwner"]``.
+        Use ``{"user": "login"}`` to assign a user, ``{"group": "name"}`` to assign a group,
+        or ``None`` to remove the owner. Then call :meth:`save`. The owner can read the agent even without an explicit read permission.
+        Write, administration and risk-management rights come from permission entries.
 
         .. code-block:: python
 
@@ -574,9 +754,8 @@ class AgentSettings(object):
 
         Remove ``fetchedRevision`` from :meth:`get_raw` or set it to ``None`` to save without a revision check.
 
-        After transferring ownership, the caller retains only their remaining permissions.
-        If they lose read access, saving succeeds and ``get_raw()`` contains only the
-        server's confirmation message.
+        Transferring ownership preserves the previous owner's read access through an
+        explicit permission entry. Other explicit rights remain unchanged.
 
         :returns: the saved settings
         :rtype: :class:`dataikuapi.agentmanagement.agent.AgentSettings`

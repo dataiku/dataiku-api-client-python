@@ -313,12 +313,16 @@ class DSSDataset(object):
     # Dataset data
     ########################################################
 
-    def iter_rows(self, partitions=None, columns=None):
+    def iter_rows(self, partitions=None, columns=None, nullable_booleans=False):
         """
         Get the dataset data as a row-by-row iterator.
 
         :param partitions: (optional) partition identifier, or list of partitions to include, if applicable.
         :type partitions: Union[string, list[string]]
+        :param columns: (optional) list of columns to retrieve.
+        :type columns: list[string]
+        :param nullable_booleans: when True, empty values become None; when False, empty values are treated as False. Defaults to False
+        :type nullable_booleans: boolean, optional
         :returns: an iterator over the rows, each row being a list of values. The order of values
                   in the list is the same as the order of columns in the schema returned by :meth:`get_schema`
         :rtype: generator[list]
@@ -341,7 +345,7 @@ class DSSDataset(object):
             schema_columns = [columns_map.get(n) for n in columns]
         return DataikuStreamedHttpUTF8CSVReader(schema_columns, csv_stream, read_session_id=read_session_id,
                                                 client=self.client, project_key=self.project_key,
-                                                dataset_name=self.dataset_name).iter_rows()
+                                                dataset_name=self.dataset_name).iter_rows(nullable_booleans=nullable_booleans)
 
 
     def list_partitions(self):
@@ -1015,7 +1019,7 @@ class DSSDataset(object):
         return DSSDataQualityRuleSet(self.project_key, self.dataset_name, self.client)
 
     ########################################################
-    # Column Lineage
+    # Dataset & Column Lineage
     ########################################################
 
     def get_column_lineage(self, column, max_dataset_count=None):
@@ -1037,6 +1041,27 @@ class DSSDataset(object):
             "GET", "/projects/%s/datasets/%s/column-lineage" % (self.project_key, self.dataset_name),
             params={
                 "columnName": column,
+                "maxDatasetCount": max_dataset_count,
+            }
+        )
+
+    def get_dataset_lineage(self, max_dataset_count=None):
+        """
+        Get the full dataset-level lineage of this dataset.
+        Relations can include datasets from both local and foreign projects.
+
+        :param integer max_dataset_count: (optional) the maximum number of datasets to query for. If none, then the max hard limit is used.
+
+        :returns: the dataset-level lineage as a list of relations containing ``inputDataset`` and ``outputDataset``.
+        :rtype: list
+        """
+
+        if max_dataset_count is not None and max_dataset_count <= 0:
+            raise ValueError("Invalid value, max_dataset_count must be a positive integer.")
+
+        return self.client._perform_json(
+            "GET", "/projects/%s/datasets/%s/dataset-lineage" % (self.project_key, self.dataset_name),
+            params={
                 "maxDatasetCount": max_dataset_count,
             }
         )

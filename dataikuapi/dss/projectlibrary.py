@@ -1,6 +1,8 @@
 from ..utils import DataikuException
 import sys
 import base64
+import io
+import numbers
 
 if sys.version_info >= (3,0):
     import urllib.parse
@@ -363,8 +365,11 @@ class DSSLibraryFile(DSSLibraryItem):
         """
         Get the file contents from DSS
 
-        :param str as_type: specify whether you want to read the file in text mode (as_type='str') or in binary mode (as_type='bytes'). Defaults to text mode.
-        :returns: the contents of the file as a string
+        :param str as_type: specify whether to read the file in text mode
+            (``as_type="str"``) or binary mode (``as_type="bytes"``). Defaults
+            to text mode. Binary files must be read with ``as_type="bytes"``.
+        :returns: the contents of the file as a string or bytes, according to
+            ``as_type``
         """
         url = "/projects/%s/libraries/contents/%s" % (self.project_key, dku_quote_fn(self.path))
         if as_type == "str":
@@ -376,6 +381,28 @@ class DSSLibraryFile(DSSLibraryItem):
 
     def write(self, data):
         """
-        Updates the contents of the file with the given data
+        Replace the file contents with text or binary data.
+
+        :param data: Text (encoded as UTF-8), binary data, or a file-like object. File-like objects
+            are read from their current position and are not closed by this
+            method. Other inputs are passed through to Requests; dictionaries
+            are form-encoded, not JSON-encoded.
+        :type data: str or bytes or bytearray or file-like object or dict
+        :raises TypeError: if data is None or a number (including a boolean),
+            before sending a request or modifying the file
         """
-        self.client._perform_empty("POST", "/projects/%s/libraries/contents/%s" % (self.project_key, dku_quote_fn(self.path)), raw_body=data)
+        if data is None or isinstance(data, numbers.Number):
+            raise TypeError("data must not be None, a number, or a boolean")
+
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        elif isinstance(data, io.TextIOBase):
+            data = data.read().encode("utf-8")
+        elif isinstance(data, bytearray):
+            data = bytes(data)
+
+        self.client._perform_empty(
+            "POST",
+            "/projects/%s/libraries/contents/%s" % (self.project_key, dku_quote_fn(self.path)),
+            raw_body=data
+        )

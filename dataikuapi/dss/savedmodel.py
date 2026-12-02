@@ -94,7 +94,7 @@ class DatabricksRepositoryContextManager(object):
     def _setup_mlflow_for_databricks_registry(self):
         params = self.connection_info.get("params")
         auth_type = params.get("authType")
-        if auth_type == "OAUTH2_APP":
+        if auth_type in ("OAUTH2_APP", "OAUTH2"):
             token = self.connection_info.get("resolvedOAuth2Credential").get("accessToken")
         elif auth_type == "PERSONAL_ACCESS_TOKEN":
             token = params.get("personalAccessToken")
@@ -251,6 +251,29 @@ class DSSSavedModel(object):
         if snippet.get("predictionType", "") == "MULTI_TARGET_REGRESSION":
             return DSSTrainedMultiTargetPredictionModelDetails(details, snippet, saved_model=self, saved_model_version=version_id)
         return DSSTrainedPredictionModelDetails(details, snippet, saved_model=self, saved_model_version=version_id)
+
+    def get_scorability(self, version_id):
+        """
+        Gets compatibility information, for a version of this saved model, with scoring engines and export formats.
+
+        Only available for prediction and clustering saved models.
+
+        .. code-block:: python
+
+            scorability = saved_model.get_scorability("initial")
+            scorability["modelType"]  # "PREDICTION"
+            scorability["javaScoring"]["compatible"]  # True
+            scorability["sqlScoring"]  # {"compatible": False, "reason": "..."}
+
+        `sqlScoring` only covers the model: scoring in SQL also requires the data to be in a SQL connection.
+        `pythonExport`/`jarExport`/`pmmlExport` mean exports to score outside DSS (``dataikuscoring`` package, Java JAR, PMML).
+
+        :param str version_id: identifier of the version, as returned by :meth:`list_versions`
+        :return: Compatibility details for scoring engines & exports: whether it is compatible, and if not, why
+        :rtype: dict
+        """
+        return self.client._perform_json(
+            "GET", "/projects/%s/savedmodels/%s/versions/%s/scorability" % (self.project_key, self.sm_id, version_id))
 
     def set_active_version(self, version_id):
         """
