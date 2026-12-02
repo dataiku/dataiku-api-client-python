@@ -129,6 +129,7 @@ class DSSWebAppBackendState(object):
 
             * **projectKey**: the related project key,
             * **webAppId**: the webapp id,
+            * **runId**: the identifier of the current backend run, if any,
             * **futureInfo**: the status of the last webapp start or restart job if such job exists
               (prefer using :attr:`dataikuapi.dss.webapp.DSSWebAppBackendState.running`).
 
