@@ -90,7 +90,7 @@ class DSSRetrievalAugmentedLLM(object):
         return self.client._perform_empty(
             "POST", "/projects/%s/retrieval-augmented-llms/%s/actions/enable" % (self.project_key, self.id))
 
-    def get_metrics_series(self, from_timestamp_ms=None, to_timestamp_ms=None, aggregation="MINUTE", timezone=None):
+    def get_metrics_series(self, from_timestamp_ms=None, to_timestamp_ms=None, aggregation="MINUTE", timezone=None, version_id=None):
         """
         Get the operational metrics series for this retrieval-augmented LLM.
 
@@ -112,6 +112,8 @@ class DSSRetrievalAugmentedLLM(object):
             ``FIVE_MINUTES``, ``HOUR``, ``DAY`` and ``MONTH``.
         :param str timezone: Timezone used to align bucket boundaries. Optional,
             defaults to ``UTC``. Can be a timezone name like ``Europe/Paris``.
+        :param str version_id: Optional version ID to filter on. If omitted, includes
+            all versions and events without a known version.
         :return: The list of datapoints. Each datapoint contains a ``timestampMs``
                  expressed as the start timestamp of its bucket in epoch
                  milliseconds. For example, with ``HOUR`` aggregation, a datapoint
@@ -124,6 +126,8 @@ class DSSRetrievalAugmentedLLM(object):
             raise TypeError("Expected int for to_timestamp_ms, got %s" % type(to_timestamp_ms).__name__)
         if timezone is not None and not isinstance(timezone, str):
             raise TypeError("Expected str for timezone, got %s" % type(timezone).__name__)
+        if version_id is not None and not isinstance(version_id, str):
+            raise TypeError("Expected str for version_id, got %s" % type(version_id).__name__)
 
         return self.client._perform_json(
             "GET", "/projects/%s/retrieval-augmented-llms/%s/operational-metrics/series" % (self.project_key, self.id),
@@ -131,7 +135,8 @@ class DSSRetrievalAugmentedLLM(object):
                 "fromTimestampMs": from_timestamp_ms,
                 "toTimestampMs": to_timestamp_ms,
                 "aggregation": aggregation,
-                "timezone": timezone
+                "timezone": timezone,
+                "versionId": version_id
             }
         )
 

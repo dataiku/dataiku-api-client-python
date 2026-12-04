@@ -153,6 +153,19 @@ class DSSWorkspaceSettings:
         self.settings['description'] = value
 
     @property
+    def instructions(self):
+        """
+        Get or set the workspace instructions for Cobuild Insights, in Markdown format.
+
+        :rtype: :class:`str` or :class:`None`
+        """
+        return self.settings.get('instructions')
+
+    @instructions.setter
+    def instructions(self, value):
+        self.settings['instructions'] = value
+
+    @property
     def permissions(self):
         """
         Get or set the permissions controlling who is a member, contributor or admin of the workspace

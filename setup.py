@@ -2,7 +2,7 @@
 
 from setuptools import setup
 
-VERSION = "15.2.2"
+VERSION = "15.3.0"
 
 long_description = (open('README').read() + '\n\n' +
                     open('HISTORY.txt').read())

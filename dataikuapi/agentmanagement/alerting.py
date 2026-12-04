@@ -7,7 +7,8 @@ class AlertConfigurationBuilder(object):
     """
     Shared settings for metric and agent review alert builders.
 
-    Obtain a builder through the owner's ``new_alert_configuration`` method.
+    Call ``new_alert_configuration()`` on the client, a platform, or an agent
+    to select the level at which the configuration is defined.
     Configurations are enabled and close automatically on recovery by default.
     """
 
@@ -18,7 +19,7 @@ class AlertConfigurationBuilder(object):
 
     def create(self):
         """
-        Creates the alert configuration on this builder's owner.
+        Creates the alert configuration at the level selected when this builder was created.
 
         :rtype: :class:`AlertConfiguration`
         """
@@ -44,7 +45,8 @@ class AlertConfigurationBuilder(object):
         :param str mode: ``IMMEDIATE_UPON_BACK_TO_NORMAL``, ``SUSTAINED_BACK_TO_NORMAL``,
                          ``BACK_TO_NORMAL_WITH_HYSTERESIS``, or ``NONE``. Agent reviews support immediate or manual closure only.
         :param int healthy_buckets: consecutive healthy buckets required for sustained closure (default: 3)
-        :param float recovery_threshold: threshold strictly on the healthy side of all fixed trigger thresholds
+        :param float recovery_threshold: recovery threshold, lower than all trigger thresholds for high-value alerts,
+            or higher than all trigger thresholds for low-value alerts
         :rtype: AlertConfigurationBuilder
         """
         settings = self.definition["evaluationSettings"]
@@ -72,10 +74,12 @@ class AlertConfigurationBuilder(object):
 
 class MetricAlertConfigurationBuilder(AlertConfigurationBuilder):
     """
-    Builds a metric alert configuration for creation globally, on an platform, or on an agent.
+    Builds a metric alert configuration for creation globally, on a platform, or on an agent.
 
-    The metric is fixed after creation. Thresholds and the time-bucket granularity may be completed later.
-    Evaluation requires a time bucket and at least one threshold. By default, a single breach opens an alert.
+    The metric cannot be changed after creation. You can add thresholds and choose the
+    time interval later. This interval is called a bucket. Evaluation requires a bucket
+    and at least one threshold. By default, one value that meets the threshold condition
+    opens an alert. Such a value is called a breach.
 
     Usage example:
 
@@ -87,7 +91,8 @@ class MetricAlertConfigurationBuilder(AlertConfigurationBuilder):
                          .with_thresholds(warning=10, critical=20)
                          .create())
 
-    Obtain this builder through the owner's ``new_alert_configuration(type="metric")`` method.
+    Call ``new_alert_configuration(type="metric")`` on the client, a platform,
+    or an agent to create this builder at the corresponding level.
     """
 
     def __init__(self, client, collection_path, name=None):
@@ -141,8 +146,9 @@ class MetricAlertConfigurationBuilder(AlertConfigurationBuilder):
         """
         Applies fixed thresholds to an aggregate over the last completed buckets, rather than to each bucket separately.
 
-        The metric determines the calculation: totals are added, means and ratios use their contributing
-        populations, identities are counted distinctly, and percentiles use source observations across the period.
+        The calculation depends on the metric. Totals are added. Averages and ratios use
+        the underlying data. Each distinct identity is counted once. Percentiles use the
+        observations from the whole period.
         For ``consumption.cost.total``, ``buckets=3`` and ``critical=20`` compare the total estimated cost over
         three completed buckets with 20 in the configured currency.
 
@@ -179,7 +185,8 @@ class MetricAlertConfigurationBuilder(AlertConfigurationBuilder):
 
         ``aggregation`` is available only for business KPIs. Missing observations remain unavailable rather
         than zero. Stored platform percentiles require one bucket in each period.
-        A change from a valid zero baseline to a non-zero value in the selected direction qualifies every enabled severity.
+        If the reference value is zero and the new value is non-zero in the selected
+        direction, every enabled severity threshold is considered met.
 
         :param float warning: positive percentage change for a warning (for example, 10 for 10%); omit to disable warnings
         :param float critical: positive percentage change for a critical alert; omit to disable critical alerts
@@ -206,7 +213,8 @@ class MetricAlertConfigurationBuilder(AlertConfigurationBuilder):
                                  breach_direction="AT_OR_ABOVE"):
         """
         Requires threshold breaches in consecutive completed buckets before opening or escalating an alert.
-        Warning and critical counts are independent. Improvement remains immediate; recovery follows the closure mode.
+        Warning and critical counts are tracked separately. A lower severity takes effect
+        immediately. Returning to normal follows the configured closure mode.
 
         :param float warning: warning threshold in the metric's unit; omit to disable warnings
         :param float critical: critical threshold in the metric's unit; omit to disable critical alerts
@@ -266,7 +274,8 @@ class AgentReviewAlertConfigurationBuilder(AlertConfigurationBuilder):
         Requires consecutive completed failed runs before opening an alert.
 
         Each distinct run counts once, including runs completed before configuration creation.
-        Re-evaluating unchanged runs does not advance progress; one healthy run recovers immediately.
+        Evaluating the same run again does not increase the count. One successful run
+        immediately satisfies the recovery condition.
         Missing or unlinked reviews and read errors trigger alerts without waiting for this count.
 
         :param int count: consecutive failed runs required, from 1 to 10 (default: 1)
@@ -278,9 +287,10 @@ class AgentReviewAlertConfigurationBuilder(AlertConfigurationBuilder):
 
 class AlertConfiguration(object):
     """
-    An alert configuration owned by global settings, an platform, or an agent.
+    An alert configuration defined at a particular level.
 
-    Obtain this handle through the owner's ``get_alert_configuration`` method.
+    Call ``get_alert_configuration()`` on the client, a platform, or an agent,
+    depending on the level where the configuration is defined.
     """
 
     def __init__(self, client, collection_path, configuration_id):
@@ -307,7 +317,9 @@ class AlertConfiguration(object):
         return AlertConfigurationSettings(self, settings)
 
     def delete(self):
-        """Deletes this configuration and reconciles its alerts without affecting other configurations."""
+        """
+        Deletes this configuration and updates its alerts. Other configurations are unchanged.
+        """
         self.client._perform_empty("DELETE", self._path())
 
     def _path(self):
@@ -360,9 +372,21 @@ class AlertConfigurationSettings(object):
 
 class TriggeredAlertSearchResult(object):
     """
-    A bounded triggered-alert search result.
+    Alert search results, up to the requested limit.
 
-    Use :attr:`has_more` to determine whether more alerts matched and narrower filters are needed.
+    .. attribute:: alerts
+
+        Matching alert handles, or dictionaries when ``as_objects=False``.
+
+        :type: list of :class:`Alert` or list of dict
+
+    .. attribute:: has_more
+
+        Whether additional alerts matched; use more specific filters to retrieve them.
+
+        :type: bool
+
+    If :attr:`has_more` is True, use more specific filters to retrieve other matching alerts.
     Do not create this directly; use :meth:`dataikuapi.AgentManagementClient.search_triggered_alerts`.
     """
     def __init__(self, client, response, as_objects):
@@ -373,7 +397,19 @@ class TriggeredAlertSearchResult(object):
 
 class TriggeredAlertHistoryResult(object):
     """
-    A bounded triggered-alert history result.
+    The most recent alert history events, up to the requested limit.
+
+    .. attribute:: entries
+
+        The most recent history events, in chronological order.
+
+        :type: list of dict
+
+    .. attribute:: has_more
+
+        Whether older history events were omitted.
+
+        :type: bool
 
     Use :attr:`has_more` to determine whether older events were omitted.
     Do not create this directly; use :meth:`dataikuapi.agentmanagement.alerting.Alert.get_history`.
@@ -402,15 +438,16 @@ class Alert(object):
 
     def get_details(self):
         """
-        Returns the triggered alert details, including its opening evidence and actor.
+        Returns the triggered alert details, including the data that triggered it and who or what created it.
 
         ``loc`` identifies the evaluated target and, for configuration-based alerts, the configuration origin and ID
         and evaluation subject (``subjectId``: a metric or agent review). ``observedStatus`` is ``HEALTHY``, ``WARNING``,
         ``CRITICAL``, or ``UNKNOWN``; ``unknownReason`` explains unavailable evaluations.
         These describe the current observed outcome for an open occurrence, or the final outcome for a closed occurrence.
-        The occurrence's ``severity`` retains its last breach severity, independently of recovery or unavailable data.
+        The alert's ``severity`` keeps the severity of its last threshold violation,
+        even if the observation returns to normal or data becomes unavailable.
 
-        When opening evidence is present, ``openingEvidence.type`` identifies its shape: ``TIME_BUCKETED_METRIC``
+        When opening evidence is present, ``openingEvidence.type`` identifies the type of data it contains: ``TIME_BUCKETED_METRIC``
         includes ``observation`` and ``windowStartInclusive``/``windowEndExclusive``; ``AGENT_REVIEW`` includes
         ``agentReviewResult`` instead. Both include the captured configuration fields, detection result and observation source.
         AI-generated alerts have no opening evidence.
@@ -470,6 +507,8 @@ class AlertConfigurationListItem(dict):
     An alert configuration listing entry returned by ``list_alert_configurations`` or ``list_applicable_alert_configurations``.
 
     Applicable entries retain their nested ``configuration``, ``loc``, and ``latestEvaluation`` data.
+    The configuration level is given by ``loc["origin"]``: ``GLOBAL``,
+    ``SCOPE``, ``INFRA`` (platform), or ``AGENT``.
     """
 
     def __init__(self, client, data, collection_path=None):
@@ -503,7 +542,9 @@ class AlertConfigurationListItem(dict):
 
     @property
     def enabled(self):
-        """The listing entry's enabled."""
+        """
+        Whether the configuration is enabled.
+        """
         return self.configuration.get("enabled")
 
     @property
@@ -513,7 +554,9 @@ class AlertConfigurationListItem(dict):
 
     @property
     def loc(self):
-        """The resolved location for an applicable entry, or None for a direct listing."""
+        """
+        The configuration location for an applicable entry, or None for a direct listing.
+        """
         return self.get("loc")
 
     @property

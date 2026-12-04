@@ -5,11 +5,13 @@ from ._utils import _to_timestamp_ms
 
 
 class BucketedMetricsFetchResults(object):
-    """Bucketed metrics for multiple agents, retaining the original grouped series.
+    """
+    Bucketed metrics for multiple agents, retaining the original grouped series.
 
-    Unified tables contain all requested metric columns in request order, with ``None`` for
+    A combined table contains all requested metric columns in request order, with ``None`` for
     missing values. Rows are joined on exact ``(start, end)`` boundaries and sorted chronologically.
-    Agents returned with empty series are retained; agents absent from the response are unknown.
+    Agents with empty series remain in the result. Trying to read data for an agent
+    that is absent from the response raises ``KeyError``.
     """
 
     def __init__(self, raw_data, metrics):
@@ -24,7 +26,8 @@ class BucketedMetricsFetchResults(object):
         return list(self._agents)
 
     def raw_agent_data(self, platform_name, agent_id):
-        """Return the original grouped dictionaries, including metadata and UTC-aware datetimes.
+        """
+        Return the original grouped dictionaries, including metadata and datetimes with their timezone set to UTC.
 
         :raises KeyError: if the agent is absent from the response
         """
@@ -65,12 +68,13 @@ class BucketedMetricsFetchResults(object):
         return [(row[0], row[1], row[index]) for row in series["rows"]]
 
     def agent_values_at_time(self, platform_name, agent_id, time):
-        """Return all requested metric values in the bucket containing ``time``, or ``{}``.
+        """
+        Return all requested metric values in the bucket containing ``time``, or ``{}``.
 
         Buckets include their start and exclude their end. ``time`` must be integer epoch
-        milliseconds or a timezone-aware datetime. Missing metric values are ``None``.
+        milliseconds or a datetime with a timezone. Missing metric values are ``None``.
         :raises KeyError: if the agent is absent from the response
-        :raises ValueError: if a datetime is timezone-naive
+        :raises ValueError: if a datetime has no timezone
         :raises TypeError: if time has an unsupported type
         """
         timestamp = _to_timestamp_ms(time, "time")
@@ -87,7 +91,9 @@ class BucketedMetricsFetchResults(object):
 
 
 class AgentBucketedMetricsFetchResults(object):
-    """Bucketed metrics for a single agent, with grouped and unified accessors."""
+    """
+    Bucketed metrics for a single agent, with methods to read the original groups or combine them in one table.
+    """
 
     def __init__(self, results, platform_name, agent_id):
         self._platform_name = platform_name
@@ -110,9 +116,10 @@ class AgentBucketedMetricsFetchResults(object):
         return self._results.agent_single_series(self._platform_name, self._agent_id, metric_id)
 
     def values_at_time(self, time):
-        """Return values for ``start <= time < end``, or ``{}`` if no bucket contains the instant.
+        """
+        Return values for ``start <= time < end``, or ``{}`` if no bucket contains this time.
 
-        Accepts integer epoch milliseconds or a timezone-aware datetime, just like
+        Accepts integer epoch milliseconds or a datetime with a timezone, just like
         :meth:`BucketedMetricsFetchResults.agent_values_at_time`.
         """
         return self._results.agent_values_at_time(self._platform_name, self._agent_id, time)

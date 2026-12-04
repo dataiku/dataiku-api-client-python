@@ -1832,7 +1832,7 @@ class DSSClient(object):
         return self._perform_json("POST", "/auth/info-from-browser-headers",
                 params={"withSecrets": with_secrets}, body=headers_dict)
 
-    def get_ticket_from_browser_headers(self, headers_dict):
+    def get_ticket_from_browser_headers(self, headers_dict, structured=False):
          """
          Returns a ticket for the DSS user authenticated by the dictionary of
          HTTP headers provided in headers_dict.
@@ -1842,10 +1842,16 @@ class DSSClient(object):
          This method returns a ticket to use as an X-DKU-APITicket header or a dkuCallerTicket.
 
          :param: headers_dict dict: Dictionary of HTTP headers. An EnvironHeaders object is also accepted, and will be cast to dict.
-         :returns: a string
-         :rtype: string
+         :param bool structured: If true, returns a dict containing { "ticket": "the ticket", "validForMS": remaining validity in milliseconds}
+                                 The validity may be absent or null when using an older server or a non-expiring ticket.
+         :returns: the ticket string, or a dict when structured is True
+         :rtype: string or dict
          """
-         return self._perform_json("POST", "/auth/ticket-from-browser-headers", body=dict(headers_dict))["msg"]
+         response = self._perform_json("POST", "/auth/ticket-from-browser-headers", body=dict(headers_dict))
+         if structured:
+             return { "ticket": response["msg"], "validForMS": response.get("validForMS", None)}
+         else:
+            return response["msg"]
 
     def get_ticket(self):
         """Get a temporary auth ticket for the current user"""

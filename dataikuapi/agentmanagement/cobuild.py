@@ -13,12 +13,12 @@ class CobuildConversation(object):
 
     Create a conversation with
     :meth:`dataikuapi.agentmanagement_client.AgentManagementClient.new_cobuild_conversation`.
-    All exchanges made through this handle are accumulated in :attr:`messages`.
+    All messages and responses exchanged through this handle are stored in :attr:`messages`.
 
     For example::
 
         conversation = client.new_cobuild_conversation()
-        response = conversation.send_message("List the agents in my estate")
+        response = conversation.send_message("List all agents")
         print(response.message)
 
     Send messages in :attr:`CobuildConversationMode.PLAN` mode to draft or revise a plan,

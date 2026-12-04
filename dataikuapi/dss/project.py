@@ -2753,7 +2753,7 @@ class DSSProject(object):
         """
         List the LLM usable in this project
 
-        :param str purpose: Usage purpose of the LLM. Main values are GENERIC_COMPLETION, TEXT_EMBEDDING_EXTRACTION, IMAGE_EMBEDDING_EXTRACTION, RERANKING and IMAGE_GENERATION
+        :param str purpose: Usage purpose of the LLM. Main values are GENERIC_COMPLETION, TEXT_EMBEDDING_EXTRACTION, IMAGE_EMBEDDING_EXTRACTION, RERANKING, IMAGE_GENERATION and DECISION
         :param str as_type: How to return the list. Supported values are "listitems" and "objects".
         :returns: The list of LLMs. If "as_type" is "listitems", each one as a :class:`dataikuapi.dss.llm.DSSLLMListItem`.
                   If "as_type" is "objects", each one as a :class:`dataikuapi.dss.llm.DSSLLM`
@@ -3612,10 +3612,10 @@ class DSSProject(object):
         """
         Run the Project Standards checks associated to the project.
 
-        If `check_ids` is None, the scope associated to the project (see :meth:`get_project_standards_scope`) will be used to fetch the check ids.
+        If `check_ids` is None, the scopes associated to the project will be used to fetch the check ids.
         The saved report associated with the project, accessible with :meth:`get_project_standards_last_report`, is updated only if `check_ids` and `bundle_id` are None.
 
-        :param check_ids: List of explicit checks to run. If None, the scope associated to the project will be used to fetch the check ids.
+        :param check_ids: List of explicit checks to run. If None, the scopes associated to the project will be used to fetch the check ids.
         :type check_ids: (List[str] | None)
         :return: a :class:`dataikuapi.dss.future.DSSFuture` tracking the progress of the checks. Call
                    :meth:`~dataikuapi.dss.future.DSSFuture.wait_for_result` on the returned object
@@ -3637,7 +3637,7 @@ class DSSProject(object):
         """
         Get the latest Project Standards report of the project.
 
-        The report is updated each time Project Standards is run on the project (not a bundle) using the associated scope.
+        The report is updated each time Project Standards is run on the project (not a bundle) using the associated scopes.
         See :meth:`start_run_project_standards_checks`.
 
         :return: The last report if it exists, None if checks have never been run on this project
@@ -3648,14 +3648,17 @@ class DSSProject(object):
         )
         return DSSProjectStandardsRunReport(self.client, raw_report.json()) if raw_report.text else None
 
-    def get_project_standards_scope(self):
+    def get_project_standards_scopes(self):
         """
-        Get the name of the scope associated to the project.
+        Get the names of the scopes associated to the project, in configured order.
 
-        :returns: The scope name.
-        :rtype: str
+        When multiple scopes are disabled, only the first matching scope is returned.
+        If no scope matches, the default scope is returned.
+
+        :returns: The scope names.
+        :rtype: list[str]
         """
-        return self.client._perform_text("GET", "/projects/{}/project-standards/scope".format(self.project_key))
+        return self.client._perform_json("GET", "/projects/{}/project-standards/scopes".format(self.project_key))
 
     ########################################################
     # Plugins
@@ -4218,7 +4221,7 @@ class DSSProjectGit(object):
         """
         return self.client._perform_json("GET", "/projects/%s/git/lib-git-refs/" % self.project_key)
 
-    def add_library(self, repository, local_target_path, checkout, path_in_git_repository="", add_to_python_path=True, login=None, password=None, as_type="dict"):
+    def add_library(self, repository, local_target_path, checkout, path_in_git_repository="", add_to_python_path=True, login=None, password=None, as_type="dict", skip_soft_limit=False, excluded_files=None):
         """
         Add a new external library to the project and pull it.
 
@@ -4230,6 +4233,8 @@ class DSSProjectGit(object):
         :param str login: The remote repository login, for HTTPS repository (defaults to **None**).
         :param str password: The remote repository password, for HTTPS repository (defaults to **None**).
         :param str as_type: The type of return. It can be 'dict' (default) or 'object'.
+        :param bool skip_soft_limit: Whether to skip the repository soft size limit check (defaults to **False**).
+        :param list excluded_files: Gitignore-style patterns to exclude from the library. If **None**, use the server default; an empty list excludes nothing (defaults to **None**).
         :return: A handle on the operation representing the pull process
         :rtype: if as_type = 'object', it returns :class:`dataikuapi.dss.future.DSSFuture`. if as_type = 'dict', it returns a dict with a 'jobId' key.
         """
@@ -4242,14 +4247,17 @@ class DSSProjectGit(object):
             "pathInGitRepository": path_in_git_repository,
             "localTargetPath": local_target_path,
             "checkout": checkout,
-            "addToPythonPath": add_to_python_path
+            "addToPythonPath": add_to_python_path,
+            "skipSoftLimit": skip_soft_limit
         }
+        if excluded_files is not None:
+            body["excludedFiles"] = excluded_files
         future_resp = self.client._perform_json("POST", "/projects/%s/git/lib-git-refs/" % self.project_key, body=body)
         if as_type == 'object':
             return DSSFuture.from_resp(self.client, future_resp)
         return future_resp
 
-    def set_library(self, git_reference_path, remote, remotePath, checkout, login=None, password=None):
+    def set_library(self, git_reference_path, remote, remotePath, checkout, login=None, password=None, excluded_files=None):
         """
         Set an existing external library.
 
@@ -4259,6 +4267,7 @@ class DSSProjectGit(object):
         :param str checkout: The branch, commit, or tag to check out.
         :param str login: The remote repository login, for HTTPS repository (defaults to **None**).
         :param str password: The remote repository password, for HTTPS repository (defaults to **None**).
+        :param list excluded_files: Gitignore-style patterns to exclude from the library. If **None**, keep the current list; an empty list excludes nothing (defaults to **None**).
         :return: The path of the external library.
         :rtype: str
         """
@@ -4269,6 +4278,8 @@ class DSSProjectGit(object):
             "pathInGitRepository": remotePath,
             "checkout": checkout,
         }
+        if excluded_files is not None:
+            body["excludedFiles"] = excluded_files
         return self.client._perform_json("PUT", "/projects/" + self.project_key + "/git/lib-git-refs/" + git_reference_path, body=body)
 
     def remove_library(self, git_reference_path, delete_directory):
@@ -4281,7 +4292,7 @@ class DSSProjectGit(object):
         params = {"deleteDirectory": delete_directory}
         self.client._perform_json("DELETE", "/projects/" + self.project_key + "/git/lib-git-refs/" + git_reference_path, params=params)
 
-    def reset_library(self, git_reference_path):
+    def reset_library(self, git_reference_path, skip_soft_limit=False):
         """
         Reset the contents of the external library to match the specified
         Git reference (typically a branch or tag). It discards any local modifications.
@@ -4290,10 +4301,14 @@ class DSSProjectGit(object):
         in the external library.
 
         :param str git_reference_path: The path of the external library to reset.
+        :param bool skip_soft_limit: Whether to skip the repository soft size limit check (defaults to **False**).
         :return: a :class:`dataikuapi.dss.future.DSSFuture` representing the reset process
         :rtype: :class:`dataikuapi.dss.future.DSSFuture`
         """
-        body = {"gitRef": git_reference_path}
+        body = {
+            "gitRef": git_reference_path,
+            "skipSoftLimit": skip_soft_limit
+        }
         future_resp = self.client._perform_json("POST", "/projects/" + self.project_key + "/git/lib-git-refs/action/reset", body=body)
         return DSSFuture.from_resp(self.client, future_resp)
 
@@ -4322,13 +4337,17 @@ class DSSProjectGit(object):
         future_resp = self.client._perform_json("POST", "/projects/" + self.project_key + "/git/actions/git-refs/push-all", body=body)
         return DSSFuture.from_resp(self.client, future_resp)
 
-    def reset_all_libraries(self):
+    def reset_all_libraries(self, skip_soft_limit=False):
         """
         Reset changes for all libraries in the project.
+        :param bool skip_soft_limit: Whether to skip the repository soft size limit check (defaults to **False**).
         :return: a :class:`dataikuapi.dss.future.DSSFuture` representing the reset process
         :rtype: :class:`dataikuapi.dss.future.DSSFuture`
         """
-        future_resp = self.client._perform_json("POST", "/projects/" + self.project_key + "/git/actions/git-refs/reset-all")
+        body = {
+            "skipSoftLimit": skip_soft_limit
+        }
+        future_resp = self.client._perform_json("POST", "/projects/" + self.project_key + "/git/actions/git-refs/reset-all", body=body)
         return DSSFuture.from_resp(self.client, future_resp)
 
 
