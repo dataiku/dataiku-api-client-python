@@ -47,6 +47,11 @@ Changelog
 
 * Initial release for DSS 15.0.0
 
+14.7.8 (2026-12-04)
+-------------------
+
+* Initial release for DSS 14.7.8
+
 14.7.7 (2026-11-12)
 -------------------
 
